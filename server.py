@@ -16,8 +16,10 @@ import asyncio
 import datetime as dt
 import json
 import os
+import py_compile
 import signal
 import socket
+import sys
 import time
 import urllib.parse
 import uuid
@@ -26,6 +28,7 @@ from pathlib import Path
 
 from gemini_client import GeminiClient, load_env_file
 from story_card import render_knowledge_card, render_postit_card, render_story_card
+from usage_stats import format_summary_line, record_usage
 from styles import (
     KNOWLEDGE_NET_TYPES,
     PAPERCUT_NET_TYPES,
@@ -476,12 +479,14 @@ class X16GeminiServer:
                     return_exceptions=True,
                 )
                 panel_images: list[bytes | None] = []
+                used_models: list[str] = []
                 ok_imgs = 0
                 for res in img_results:
                     if isinstance(res, Exception):
                         panel_images.append(None)
                     else:
                         panel_images.append(res[0])
+                        used_models.append(res[2])
                         ok_imgs += 1
                 strip_jpg = await asyncio.to_thread(
                     render_story_card,
@@ -492,6 +497,8 @@ class X16GeminiServer:
                 )
                 out_path.write_bytes(strip_jpg)
                 job.img_path = out_path
+                record_usage("story", used_models, job.prompt, net_type, text_calls=2)
+                print(format_summary_line(), flush=True)
                 self._log({
                     "service": "gemini_story",
                     "queueId": job.queue_id,
@@ -515,6 +522,7 @@ class X16GeminiServer:
                 if isinstance(card_res, Exception):
                     raise card_res
                 cover_bytes = None if isinstance(cover_res, Exception) else cover_res[0]
+                k_models = [] if isinstance(cover_res, Exception) else [cover_res[2]]
                 card_jpg = await asyncio.to_thread(
                     render_knowledge_card,
                     card_res["title"],
@@ -528,6 +536,8 @@ class X16GeminiServer:
                 )
                 out_path.write_bytes(card_jpg)
                 job.img_path = out_path
+                record_usage("knowledge", k_models, job.prompt, net_type, text_calls=2)
+                print(format_summary_line(), flush=True)
                 self._log({
                     "service": "gemini_knowledge",
                     "queueId": job.queue_id,
@@ -543,13 +553,17 @@ class X16GeminiServer:
             elif nt in POSTIT_NET_TYPES:
                 print(f"📝 Post-it (netType={net_type}) : « {job.prompt} »...", flush=True)
                 cover_bytes = None
+                p_models: list[str] = []
                 try:
-                    cover_bytes, _m, _used = await asyncio.to_thread(self.gemini.generate_image, full_prompt)
+                    cover_bytes, _m, used = await asyncio.to_thread(self.gemini.generate_image, full_prompt)
+                    p_models.append(used)
                 except Exception:
                     pass
                 note_jpg = await asyncio.to_thread(render_postit_card, job.prompt, cover_bytes)
                 out_path.write_bytes(note_jpg)
                 job.img_path = out_path
+                record_usage("postit", p_models, job.prompt, net_type, text_calls=1)
+                print(format_summary_line(), flush=True)
                 self._log({
                     "service": "gemini_postit",
                     "queueId": job.queue_id,
@@ -566,6 +580,8 @@ class X16GeminiServer:
                 cut_jpg = await asyncio.to_thread(render_papercut_outline, raw_img, 384, 94)
                 out_path.write_bytes(cut_jpg)
                 job.img_path = out_path
+                record_usage("papercut", [model_used], job.prompt, net_type, text_calls=1)
+                print(format_summary_line(), flush=True)
                 self._log({
                     "service": "gemini_papercut",
                     "queueId": job.queue_id,
@@ -583,6 +599,8 @@ class X16GeminiServer:
                 thermal_jpg = await asyncio.to_thread(optimize_for_thermal, raw_img, 384, 92)
                 out_path.write_bytes(thermal_jpg)
                 job.img_path = out_path
+                record_usage("drawing", [model_used], job.prompt, net_type, text_calls=1)
+                print(format_summary_line(), flush=True)
                 self._log({
                     "service": "gemini_img",
                     "queueId": job.queue_id,
@@ -781,19 +799,68 @@ async def run_server(args: argparse.Namespace) -> None:
             servers.append(await asyncio.start_server(srv.make_catchall(name, lport), "0.0.0.0", lport, reuse_address=True))
 
     stop = asyncio.Event()
+    reload_flag = {"restart": False}
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
 
+    watched_files = [
+        BASE_DIR / name
+        for name in ("server.py", "gemini_client.py", "styles.py", "story_card.py", "usage_stats.py", ".env")
+    ]
+    mtimes = {p: (p.stat().st_mtime if p.exists() else 0.0) for p in watched_files}
+
+    async def watch_for_changes() -> None:
+        while not stop.is_set():
+            await asyncio.sleep(2.0)
+            changed = None
+            for p in watched_files:
+                mt = p.stat().st_mtime if p.exists() else 0.0
+                if mt != mtimes[p]:
+                    changed = p
+                    break
+            if changed is None:
+                continue
+            await asyncio.sleep(0.4)
+            # Syntax-check Python files before restarting so a half-saved edit never crashes the server
+            syntax_ok = True
+            for p in watched_files:
+                if p.suffix == ".py" and p.exists():
+                    try:
+                        py_compile.compile(str(p), doraise=True)
+                    except py_compile.PyCompileError as exc:
+                        print(f"⚠️  Erreur syntaxe dans {p.name} — rechargement différé : {exc.msg}", flush=True)
+                        syntax_ok = False
+                        mtimes[p] = p.stat().st_mtime
+                        break
+            if not syntax_ok:
+                continue
+            print(f"♻️  Modification détectée ({changed.name}) — rechargement à chaud...", flush=True)
+            # Wait briefly if a BLE print is actively streaming so we never cut a drawing in half
+            waited = 0
+            while srv.ble_lock.locked() and waited < 30:
+                await asyncio.sleep(0.5)
+                waited += 1
+            reload_flag["restart"] = True
+            stop.set()
+            return
+
+    watcher_task = asyncio.create_task(watch_for_changes())
+    loaded_at = dt.datetime.now().strftime("%H:%M:%S")
     print(
         f"X16_GEMINI_SERVER READY mode={get_active_mode()} ble_auto_print={srv.ble_auto_print} "
-        f"mac_ip={args.mac_ip} ports={len(handled_ports)} stt={gemini.stt_models[0]} img={gemini.image_models[0]}",
+        f"mac_ip={args.mac_ip} ports={len(handled_ports)} stt={gemini.stt_models[0]} "
+        f"img={gemini.image_models[0]} loaded={loaded_at}",
         flush=True,
     )
+    print(format_summary_line(), flush=True)
     await stop.wait()
+    watcher_task.cancel()
     for s in servers:
         s.close()
     await asyncio.gather(*(s.wait_closed() for s in servers), return_exceptions=True)
+    if reload_flag["restart"]:
+        os.execv(sys.executable, [sys.executable, *sys.argv])
     print("X16_GEMINI_SERVER STOPPED", flush=True)
 
 

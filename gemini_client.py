@@ -274,25 +274,74 @@ class GeminiClient:
                 continue
         raise RuntimeError(f"Knowledge card generation failed across models {self.stt_models}: {last_err}")
 
-    def generate_image(self, prompt: str) -> tuple[bytes, str, str]:
-        """Returns (image_bytes, mime_type, model_used)."""
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["IMAGE"]},
-        }
-        last_err: Exception | None = None
-        for model in self.image_models:
+    def rewrite_prompt_visually(self, prompt: str) -> str:
+        """Convert a blocked prompt (e.g. brand/IP names) into an original concrete visual description."""
+        instruction = (
+            "Rewrite this black-and-white kids' coloring-page drawing prompt into a concrete, original, "
+            "generic visual description with NO brand names, NO copyrighted character names, NO studio names, "
+            "and NO franchise names. Describe simple visual features (appearance, pose, outfit, environment) "
+            "while keeping the fun kid-friendly action and ALL thermal-printer style rules intact. "
+            "Reply ONLY with the rewritten prompt text, nothing else.\n\n"
+            f"Prompt:\n{prompt}"
+        )
+        payload = {"contents": [{"parts": [{"text": instruction}]}]}
+        for model in self.stt_models:
             try:
-                data = self._post_json(model, payload, timeout=25.0)
+                data = self._post_json(model, payload, timeout=10.0)
                 parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                for p in parts:
-                    inl = p.get("inlineData") or p.get("inline_data")
-                    if inl and inl.get("data"):
-                        raw = base64.b64decode(inl["data"])
-                        mime = inl.get("mimeType") or inl.get("mime_type") or "image/jpeg"
-                        return raw, mime, model
-                last_err = RuntimeError(f"No image part returned by {model}")
-            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
-                last_err = exc
+                text = " ".join(p.get("text", "") for p in parts if p.get("text")).strip()
+                if text and text != prompt:
+                    return text
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError):
                 continue
-        raise RuntimeError(f"Image generation failed across models {self.image_models}: {last_err}")
+        return prompt
+
+    def generate_image(self, prompt: str, allow_rewrite: bool = True) -> tuple[bytes, str, str]:
+        """Returns (image_bytes, mime_type, model_used). Auto-rewrites once if model returns empty image."""
+        def _try_models(text_prompt: str) -> tuple[tuple[bytes, str, str] | None, bool, Exception | None]:
+            saw_empty_image = False
+            last_err: Exception | None = None
+            payload = {
+                "contents": [{"parts": [{"text": text_prompt}]}],
+                "generationConfig": {"responseModalities": ["IMAGE"]},
+            }
+            for model in self.image_models:
+                try:
+                    data = self._post_json(model, payload, timeout=25.0)
+                    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    for p in parts:
+                        inl = p.get("inlineData") or p.get("inline_data")
+                        if inl and inl.get("data"):
+                            raw = base64.b64decode(inl["data"])
+                            mime = inl.get("mimeType") or inl.get("mime_type") or "image/jpeg"
+                            return (raw, mime, model), False, None
+                    # First model returned no image (often a proper-noun/brand refusal) -> break fast to rewrite
+                    saw_empty_image = True
+                    last_err = RuntimeError(f"No image part returned by {model}")
+                    if allow_rewrite:
+                        break
+                except urllib.error.HTTPError as exc:
+                    last_err = exc
+                    # Never swallow billing/auth errors
+                    if exc.code in (401, 402, 403):
+                        raise
+                    continue
+                except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
+                    last_err = exc
+                    continue
+            return None, saw_empty_image, last_err
+
+        res, saw_empty, err = _try_models(prompt)
+        if res is not None:
+            return res
+
+        if allow_rewrite and saw_empty:
+            print("🔄 Reformulation visuelle auto (nom protégé / image vide)...", flush=True)
+            rewritten = self.rewrite_prompt_visually(prompt)
+            if rewritten and rewritten != prompt:
+                res2, _empty2, err2 = _try_models(rewritten)
+                if res2 is not None:
+                    return (res2[0], res2[1], res2[2])
+                err = err2 or err
+
+        raise RuntimeError(f"Image generation failed across models {self.image_models}: {err}")

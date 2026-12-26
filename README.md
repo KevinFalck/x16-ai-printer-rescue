@@ -242,6 +242,7 @@ Measured on real prompts using official Google AI Studio pricing (100% configura
 ├── gemini_client.py               # Zero-dependency Gemini STT + image generation client
 ├── styles.py                      # 10 thermal-optimized art styles + comic panel prompt builder
 ├── story_card.py                  # Crisp 384px BD comic strip, knowledge card & post-it renderer
+├── usage_stats.py                 # Persistent today / 7-day / total usage & cost tracker
 ├── ble_printer.py                 # BLE 51 78 full-width (384px) driver with flow control & split 0xA1 feed
 ├── dns_relay.py                   # Selective UDP/53 forwarding relay
 ├── proxy_capture.py               # Transparent TCP/HTTP/WS/TLS diagnostic proxy
