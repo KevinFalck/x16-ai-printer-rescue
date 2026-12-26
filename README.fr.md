@@ -41,5 +41,50 @@ cd x16-ai-printer-rescue
 
 Pour restaurer totalement ton réseau : vide simplement les champs DNS principal/secondaire dans le serveur DHCP du routeur et fais `Ctrl+C`.
 
+## Alerte automatique macOS (toutes les 3 heures)
+
+Le script `check_and_notify.py` vérifie en arrière-plan `AiComment/getTime?` (`3.144.26.214:6059`), `textToPic:6712`, `styleFilter:6000` et `rtosWebSocket:9000`. Dès que `AiComment` ou `textToPic` revient en ligne, il :
+1. Envoie une **notification macOS avec son** (`"Glass"`),
+2. Capture automatiquement les vraies réponses JSON de `POST /getTime?` et `POST /toSpeech?` dans `official_recovery_capture.txt`.
+
+### Activer l'alerte toutes les 3 h (`LaunchAgent`)
+Crée `~/Library/LaunchAgents/com.x16.frogtosea-monitor.plist` (remplace `/CHEMIN/VERS/x16-ai-printer-rescue` par le chemin réel de ton dossier) :
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.x16.frogtosea-monitor</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/CHEMIN/VERS/x16-ai-printer-rescue/.venv/bin/python</string>
+    <string>/CHEMIN/VERS/x16-ai-printer-rescue/check_and_notify.py</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>10800</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>/CHEMIN/VERS/x16-ai-printer-rescue/monitor.err.log</string>
+</dict>
+</plist>
+```
+
+Puis active-la :
+```bash
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.x16.frogtosea-monitor.plist
+```
+
+### Commandes de suivi & désactivation
+```bash
+./.venv/bin/python check_and_notify.py --test-notify   # Tester la notification macOS
+cat monitor.log                                        # Voir l'historique des vérifications
+launchctl bootout "gui/$(id -u)/com.x16.frogtosea-monitor" && rm -f ~/Library/LaunchAgents/com.x16.frogtosea-monitor.plist
+```
+
 ## Détails complets
 Voir [README.md](README.md) pour le schéma Mermaid, les 10 styles (`netType` 1–10), le sweet spot coût/vitesse (`gemini-3-flash-preview` voix enfant + `gemini-3.1-flash-lite-image` ~0,03 €/dessin), le protocole HTTP/BLE documenté et le dépannage (`HTTP 402`, permissions Bluetooth macOS).

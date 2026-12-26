@@ -3,6 +3,8 @@
 __pycache__/
 *.pyc
 .active_mode
+.last_health_state
+official_recovery_capture.txt
 *.log
 *.jsonl
 media/

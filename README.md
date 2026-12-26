@@ -113,6 +113,50 @@ Restart the printer once so it picks up the DNS lease.
 
 To **fully restore your network** when not using the server, clear Primary & Secondary DNS in your router DHCP settings and press `Ctrl+C`.
 
+### Automatic Recovery Alert on macOS (Every 3 Hours)
+
+`check_and_notify.py` silently monitors `AiComment/getTime?` (`3.144.26.214:6059`), `textToPic:6712`, `styleFilter:6000`, and `rtosWebSocket:9000`. As soon as `AiComment` or `textToPic` comes back online, it sends a **native macOS notification** and captures the real `POST /getTime?` and `POST /toSpeech?` responses into `official_recovery_capture.txt`.
+
+```bash
+# Test immediately with a notification toast
+./.venv/bin/python check_and_notify.py --test-notify
+
+# Inspect check history
+cat monitor.log
+```
+
+To run it automatically every 3 hours (`StartInterval = 10800`), save the following to `~/Library/LaunchAgents/com.x16.frogtosea-monitor.plist` (replacing `/PATH/TO/x16-ai-printer-rescue`):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.x16.frogtosea-monitor</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/PATH/TO/x16-ai-printer-rescue/.venv/bin/python</string>
+    <string>/PATH/TO/x16-ai-printer-rescue/check_and_notify.py</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>10800</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>/PATH/TO/x16-ai-printer-rescue/monitor.err.log</string>
+</dict>
+</plist>
+```
+
+Enable / remove:
+```bash
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.x16.frogtosea-monitor.plist
+launchctl bootout "gui/$(id -u)/com.x16.frogtosea-monitor" && rm -f ~/Library/LaunchAgents/com.x16.frogtosea-monitor.plist
+```
+
 ---
 
 ## Art Styles (`netType` Mapping)
@@ -191,6 +235,7 @@ Measured on real prompts using official Google AI Studio pricing (100% configura
 ├── run_server.sh                  # One-command launcher (DNS relay + Gemini server + BLE)
 ├── switch_mode.sh                 # Instant toggle: gemini | official | status
 ├── capture_official_tospeech.sh   # Probe AiComment when official servers recover
+├── check_and_notify.py            # Optional 3-hour macOS recovery notifier + auto-capture
 ├── setup.sh                       # Creates .venv and installs requirements
 ├── server.py                      # Multi-port HTTP server + auto-BLE trigger
 ├── gemini_client.py               # Zero-dependency Gemini STT + image generation client
