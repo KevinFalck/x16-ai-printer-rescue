@@ -172,11 +172,12 @@ All 10 styles requested by the X16 UI are supported with custom thermal-printer 
 | `5` | Cartoon (*Dessin animé*) | Bold playful comic lines | Mapped |
 | `6` | Ink Painting (*Peinture à l'encre*) | Sumi-e brush + dithering | Mapped |
 | `7` | Paper Cut (*Découpage papier*) | High-contrast silhouette | Mapped |
-| `8` | Post-it | Minimalist memo frame | Mapped |
-| `9` | Knowledge Cards (*Cartes de connaissance*) | Structured educational flashcard | Mapped |
-| `10` | Storybook (*Livre d'images d'histoire*) | Narrative ink scene + dithering | Mapped |
+| `8` | Post-it | Cute sticky-note frame + big note text + doodle + dashed lines (`story_card.py`) | Mapped |
+| `9` | Knowledge Cards (*Cartes de connaissance*) | Structured educational flashcard in crisp big French (`story_card.py`) | ✅ Live |
+| `10` / `12` | Storybook (*Livre d'images d'histoire*) | **3-panel comic/BD strip** with big speech bubbles, SFX starbursts & parallel drawings (`story_card.py`) | ✅ Live (`12`) |
 
-> **Helping others:** If a style `3–10` sends a different `netType` on your firmware, check the Terminal log (`netType=X`) and open a quick issue or PR!
+> **Tip:** Storybook mode (`netType=12`) generates 3 consistent comic-panel drawings in parallel (`~$0.09`–`0.10`, `~5 s` art + `~5 s` script) so every panel has its own illustration and huge readable speech bubble! Set `STORY_PANELS=1` in `.env` if you prefer a single illustration per story (`~$0.034`).
+> **Helping others:** If a style `3–8` sends a different `netType` on your firmware, check the Terminal log (`netType=X`) and open a quick issue or PR!
 
 ---
 
@@ -239,8 +240,9 @@ Measured on real prompts using official Google AI Studio pricing (100% configura
 ├── setup.sh                       # Creates .venv and installs requirements
 ├── server.py                      # Multi-port HTTP server + auto-BLE trigger
 ├── gemini_client.py               # Zero-dependency Gemini STT + image generation client
-├── styles.py                      # 10 thermal-optimized art styles + Pillow processor
-├── ble_printer.py                 # BLE 51 78 full-width (384px) driver with flow control
+├── styles.py                      # 10 thermal-optimized art styles + comic panel prompt builder
+├── story_card.py                  # Crisp 384px BD comic strip, knowledge card & post-it renderer
+├── ble_printer.py                 # BLE 51 78 full-width (384px) driver with flow control & split 0xA1 feed
 ├── dns_relay.py                   # Selective UDP/53 forwarding relay
 ├── proxy_capture.py               # Transparent TCP/HTTP/WS/TLS diagnostic proxy
 ├── requirements.txt               # bleak + pillow

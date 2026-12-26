@@ -59,6 +59,11 @@ class GeminiClient:
         custom_img = os.environ.get("IMAGE_MODEL") or base_env.get("IMAGE_MODEL")
         self.stt_models = (custom_stt, *DEFAULT_STT_MODELS) if custom_stt else DEFAULT_STT_MODELS
         self.image_models = (custom_img, *DEFAULT_IMAGE_MODELS) if custom_img else DEFAULT_IMAGE_MODELS
+        raw_panels = os.environ.get("STORY_PANELS") or base_env.get("STORY_PANELS") or "3"
+        try:
+            self.story_panels = max(1, min(3, int(raw_panels)))
+        except ValueError:
+            self.story_panels = 3
 
     def _post_json(self, model: str, payload: dict, timeout: float) -> dict:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
@@ -110,6 +115,116 @@ class GeminiClient:
                 last_err = exc
                 continue
         raise RuntimeError(f"STT failed across models {self.stt_models}: {last_err}")
+
+    def generate_story(self, subject: str, language_id: str = "3", num_panels: int | None = None) -> dict:
+        """Generate a short, punchy kids' comic/BD script in JSON (title, characters_en, panels)."""
+        count = max(1, min(3, num_panels if num_panels is not None else self.story_panels))
+        lang = LANGUAGE_NAMES.get(str(language_id), "fr")
+        if lang == "fr":
+            prompt = (
+                f"Crée une mini bande dessinée (BD) drôle, dynamique et super simple pour un enfant de 5 à 8 ans "
+                f"sur le thème : « {subject} ».\n"
+                f"Consignes STRICTES (format imprimante thermique 58 mm, texte TRÈS court et GROS) :\n"
+                f"- Exactement {count} cases (début, péripétie rigolote, chute joyeuse).\n"
+                "- title : titre court et accrocheur (2 à 5 mots max).\n"
+                "- characters_en : description visuelle TRÈS précise en anglais du ou des héros (pour qu'ils soient "
+                "identiques dans chaque case, ex: 'a cute little pirate cat named Sullivan wearing a bandana and striped shirt').\n"
+                "- Pour chaque case :\n"
+                "  * scene_en : action et décor simples en anglais (sans texte, sans bulles).\n"
+                "  * bubble : UNE seule bulle de dialogue rigolote et très courte en français (8 mots MAX, phrases simples !).\n"
+                "  * caption : mini bandeau optionnel (0 à 4 mots max, sinon \"\").\n"
+                "  * sfx : onomatopée courte optionnelle en MAJUSCULES (ex: \"SPLASH !\", \"MIAM !\", \"AHOY !\", ou \"\").\n"
+                "  * side : alterne \"left\", \"right\", \"left\".\n"
+                "- Contenu bienveillant (si l'enfant parle de 'chasser', transforme en 'observer / retrouver').\n"
+                "Réponds UNIQUEMENT en JSON valide sans markdown :\n"
+                '{"title": "...", "characters_en": "...", "panels": [{"scene_en": "...", "caption": "...", "bubble": "...", "sfx": "...", "side": "left"}]}'
+            )
+        else:
+            prompt = (
+                f"Create a short, funny {count}-panel kids' comic strip (ages 5-8) about: '{subject}'. "
+                "Keep each speech bubble VERY short (max 8 words) and easy to read. "
+                'Reply ONLY with valid JSON: {"title": "...", "characters_en": "...", '
+                '"panels": [{"scene_en": "...", "caption": "", "bubble": "...", "sfx": "BOOM!", "side": "left"}]}'
+            )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
+        last_err: Exception | None = None
+        for model in self.stt_models:
+            try:
+                data = self._post_json(model, payload, timeout=16.0)
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                raw_txt = "".join(p.get("text", "") for p in parts if p.get("text")).strip()
+                if raw_txt.startswith("```"):
+                    raw_txt = raw_txt.strip("`").lstrip("json").strip()
+                parsed = json.loads(raw_txt)
+                raw_panels = parsed.get("panels")
+                if parsed.get("title") and isinstance(raw_panels, list) and raw_panels:
+                    panels: list[dict[str, str]] = []
+                    for i, p in enumerate(raw_panels[:count]):
+                        if not isinstance(p, dict):
+                            continue
+                        default_side = "left" if i % 2 == 0 else "right"
+                        side = str(p.get("side", default_side)).strip().lower()
+                        if side not in ("left", "right"):
+                            side = default_side
+                        panels.append({
+                            "scene_en": str(p.get("scene_en", "")).strip(),
+                            "caption": str(p.get("caption", "")).strip(),
+                            "bubble": str(p.get("bubble", "")).strip(),
+                            "sfx": str(p.get("sfx", "")).strip().upper()[:14],
+                            "side": side,
+                        })
+                    if panels:
+                        return {
+                            "title": str(parsed["title"]).strip(),
+                            "characters_en": str(parsed.get("characters_en", "")).strip(),
+                            "panels": panels,
+                        }
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
+                last_err = exc
+                continue
+        raise RuntimeError(f"Story generation failed across models {self.stt_models}: {last_err}")
+
+    def generate_knowledge_card(self, subject: str, language_id: str = "3") -> dict:
+        """Generate a fun, accurate educational flashcard (title, 3 facts, takeaway)."""
+        lang = LANGUAGE_NAMES.get(str(language_id), "fr")
+        if lang == "fr":
+            prompt = (
+                f"Crée une carte de connaissance ludique, claire et exacte pour un enfant de 6 à 10 ans "
+                f"sur le sujet : « {subject} ».\n"
+                "Réponds UNIQUEMENT en JSON valide sans markdown :\n"
+                '{"title": "Titre court", "facts": ["Fait 1 (15 mots max)", "Fait 2 (15 mots max)", "Fait 3 (15 mots max)"], "takeaway": "Phrase courte à retenir"}'
+            )
+        else:
+            prompt = (
+                f"Create a fun, accurate educational flashcard for kids ages 6-10 about: '{subject}'. "
+                'Reply ONLY with valid JSON: {"title": "...", "facts": ["...", "...", "..."], "takeaway": "..."}'
+            )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
+        last_err: Exception | None = None
+        for model in self.stt_models:
+            try:
+                data = self._post_json(model, payload, timeout=14.0)
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                raw_txt = "".join(p.get("text", "") for p in parts if p.get("text")).strip()
+                if raw_txt.startswith("```"):
+                    raw_txt = raw_txt.strip("`").lstrip("json").strip()
+                parsed = json.loads(raw_txt)
+                if parsed.get("title") and isinstance(parsed.get("facts"), list):
+                    return {
+                        "title": str(parsed["title"]).strip(),
+                        "facts": [str(x).strip() for x in parsed["facts"] if str(x).strip()][:4],
+                        "takeaway": str(parsed.get("takeaway", "")).strip(),
+                    }
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
+                last_err = exc
+                continue
+        raise RuntimeError(f"Knowledge card generation failed across models {self.stt_models}: {last_err}")
 
     def generate_image(self, prompt: str) -> tuple[bytes, str, str]:
         """Returns (image_bytes, mime_type, model_used)."""

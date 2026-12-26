@@ -88,34 +88,62 @@ STYLES: dict[int, StylePreset] = {
         key="post_it",
         label_fr="Post-it",
         prompt_template=(
-            "Cute minimalist sticky-note memo design in crisp black-and-white ink featuring: {subject}. "
-            "Clean thin hand-drawn rounded frame on pure white background with a small charming illustration "
-            "and neat horizontal memo lines or blank writing space inside, high contrast for a 58mm thermal printer, "
-            "no text unless explicitly requested."
+            "Small cute minimalist black-and-white doodle icon illustrating: {subject}. "
+            "Very simple bold clean outlines on pure solid white background, unshaded interiors, "
+            "no frame, no text, no lines, centered (the app adds the sticky-note frame and lines)."
         ),
     ),
     9: StylePreset(
         key="knowledge_card",
         label_fr="Cartes de connaissance",
         prompt_template=(
-            "Clean educational black-and-white flashcard illustration in French about: {subject}. "
-            "Crisp thin rounded card border on pure white background, clear central line-art diagram/icon "
-            "of the subject, short accurate French title at top in clean bold sans-serif lettering, "
-            "minimal clear French visual labels, high contrast, designed for a 58mm thermal printer."
+            "Clear accurate black-and-white educational diagram / illustration of: {subject}. "
+            "Crisp bold black ink outlines on pure solid white background, unshaded clean interiors, "
+            "encyclopedia kids-book drawing style, no text, no labels, no border (text is typeset separately)."
         ),
     ),
     10: StylePreset(
         key="storybook",
         label_fr="Livre d'images d'histoire",
         prompt_template=(
-            "Whimsical children's storybook black-and-white pen-and-ink illustration of: {subject}. "
-            "Charming cozy narrative scene with clear foreground character and delicate crisp background details, "
-            "high contrast black ink on pure bright white background, optimized for a 58mm thermal printer, no text."
+            "Cute children's comic-book panel black-and-white ink illustration of: {subject}. "
+            "Bold expressive clean black outlines on a pure solid white background, minimal shading, "
+            "coloring-friendly clear shapes, no text, no speech bubbles, no letters, no border, centered, "
+            "optimized for a 58mm thermal printer."
+        ),
+    ),
+    12: StylePreset(
+        key="storybook",
+        label_fr="Livre d'images d'histoire",
+        prompt_template=(
+            "Cute children's comic-book panel black-and-white ink illustration of: {subject}. "
+            "Bold expressive clean black outlines on a pure solid white background, minimal shading, "
+            "coloring-friendly clear shapes, no text, no speech bubbles, no letters, no border, centered, "
+            "optimized for a 58mm thermal printer."
         ),
     ),
 }
 
+# Confirmed/assigned netType IDs that render crisp Pillow French typography + parallel Gemini art
+POSTIT_NET_TYPES = {"8"}
+KNOWLEDGE_NET_TYPES = {"9"}
+STORY_NET_TYPES = {"10", "12"}
+
 DEFAULT_STYLE_ID = 1
+
+
+def build_comic_panel_prompt(characters_en: str, scene_en: str, panel_index: int = 1) -> str:
+    """Build a consistent, text-free black-and-white BD panel illustration prompt."""
+    chars = (characters_en or "a cute friendly hero").strip()
+    scene = (scene_en or "having a joyful adventure").strip()
+    return (
+        f"Single square black-and-white children's comic-book (BD) panel illustration (#{panel_index}). "
+        f"Characters: {chars}. "
+        f"Action/scene: {scene}. "
+        "Style: charming European kids' comic ink drawing, bold crisp black outlines on a pure solid white background, "
+        "expressive faces and poses, very clean open white areas easy to color, zero gray wash, zero muddy shading. "
+        "STRICTLY NO text, NO words, NO letters, NO numbers, NO speech bubbles, NO sound effects, NO outer frame border."
+    )
 
 
 def get_style(net_type: int | str | None) -> StylePreset:

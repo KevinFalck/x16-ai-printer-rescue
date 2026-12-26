@@ -5,8 +5,8 @@ Features:
 - Instant dynamic toggle between 'gemini' and 'official' mode via .active_mode (switch_mode.sh).
 - Handles JieLi AC7911B embedded HTTP quirks (bare CR before headers).
 - Replaces dead/broken FrogToSea services (AiComment /getTime & /toSpeech, ai_audio ASR)
-  with Gemini STT (gemini-3.5-transcribe) and Image Generation (gemini-3.1-flash-lite-image)
-  supporting all 10 thermal-printer art styles.
+  with Gemini STT (gemini-3-flash-preview) and Image Generation (gemini-3.1-flash-lite-image)
+  supporting all 10 thermal-printer art styles (including 3-panel BD stories, flashcards & post-its).
 - Serves generated JPEG images over plain HTTP on /files/<id>.jpg.
 """
 from __future__ import annotations
@@ -25,13 +25,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gemini_client import GeminiClient, load_env_file
-from styles import build_image_prompt, optimize_for_thermal
+from story_card import render_knowledge_card, render_postit_card, render_story_card
+from styles import (
+    KNOWLEDGE_NET_TYPES,
+    POSTIT_NET_TYPES,
+    STORY_NET_TYPES,
+    build_comic_panel_prompt,
+    build_image_prompt,
+    optimize_for_thermal,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 MODE_FILE = BASE_DIR / ".active_mode"
 BLE_PYTHON = BASE_DIR / ".venv" / "bin" / "python"
 BLE_PRINTER_SCRIPT = BASE_DIR / "ble_printer.py"
-DITHER_STYLES = {"3", "4", "6", "10"}  # Esquisse, Animé, Peinture à l'encre, Livre d'images d'histoire
+DITHER_STYLES = {"3", "4", "6"}  # Esquisse, Animé, Peinture à l'encre
 
 # Official FrogToSea microservice map: key -> (local_port, scheme, upstream_host, upstream_port)
 SERVICE_MAP: dict[str, tuple[int, str, str, int]] = {
@@ -235,11 +243,20 @@ class X16GeminiServer:
         self.media_dir.mkdir(parents=True, exist_ok=True)
         self.log_file.parent.mkdir(parents=True, exist_ok=True)
 
-    async def _ble_print_file(self, image_path: Path, net_type: str, prompt: str, style_label: str) -> None:
+    async def _ble_print_file(
+        self,
+        image_path: Path,
+        net_type: str,
+        prompt: str,
+        style_label: str,
+        raw_strip: bool = False,
+    ) -> None:
         if not self.ble_auto_print or not BLE_PYTHON.exists() or not BLE_PRINTER_SCRIPT.exists():
             return
         cmd = [str(BLE_PYTHON), str(BLE_PRINTER_SCRIPT), str(image_path)]
-        if str(net_type).strip() in DITHER_STYLES:
+        if raw_strip:
+            cmd.extend(["--raw-strip", "--max-height", "2600"])
+        elif str(net_type).strip() in DITHER_STYLES:
             cmd.append("--dither")
         async with self.ble_lock:
             print(f"🖨️  Impression BLE en cours : « {prompt} » ({style_label})...", flush=True)
@@ -440,25 +457,120 @@ class X16GeminiServer:
         try:
             full_prompt, preset = build_image_prompt(job.prompt, net_type)
             job.style_label = preset.label_fr
-            print(f"🎨 Génération Gemini ({preset.label_fr}, netType={net_type}) : « {job.prompt} »...", flush=True)
-            raw_img, _mime, model_used = await asyncio.to_thread(self.gemini.generate_image, full_prompt)
-            thermal_jpg = await asyncio.to_thread(optimize_for_thermal, raw_img, 384, 92)
+            nt = str(net_type).strip()
             out_path = self.media_dir / f"{job.queue_id}.jpg"
-            out_path.write_bytes(thermal_jpg)
-            job.img_path = out_path
-            self._log({
-                "service": "gemini_img",
-                "queueId": job.queue_id,
-                "netType": net_type,
-                "style": preset.label_fr,
-                "model": model_used,
-                "prompt": job.prompt,
-                "bytes": len(thermal_jpg),
-                "elapsed_s": round(time.monotonic() - t0, 2),
-            })
-            # Auto-print directly over Bluetooth BLE — works immediately even while official /toSpeech is down!
-            if self.ble_auto_print and get_active_mode() == "gemini":
-                asyncio.create_task(self._ble_print_file(out_path, net_type, job.prompt, preset.label_fr))
+
+            if nt in STORY_NET_TYPES:
+                print(f"📖 Mini BD (netType={net_type}, {self.gemini.story_panels} cases) : « {job.prompt} »...", flush=True)
+                story_res = await asyncio.to_thread(self.gemini.generate_story, job.prompt, "3")
+                panels = story_res["panels"]
+                chars_en = story_res.get("characters_en", "")
+                panel_prompts = [
+                    build_comic_panel_prompt(chars_en, p.get("scene_en") or job.prompt, i + 1)
+                    for i, p in enumerate(panels)
+                ]
+                img_results = await asyncio.gather(
+                    *(asyncio.to_thread(self.gemini.generate_image, pp) for pp in panel_prompts),
+                    return_exceptions=True,
+                )
+                panel_images: list[bytes | None] = []
+                ok_imgs = 0
+                for res in img_results:
+                    if isinstance(res, Exception):
+                        panel_images.append(None)
+                    else:
+                        panel_images.append(res[0])
+                        ok_imgs += 1
+                strip_jpg = await asyncio.to_thread(
+                    render_story_card,
+                    story_res["title"],
+                    panels,
+                    panel_images,
+                )
+                out_path.write_bytes(strip_jpg)
+                job.img_path = out_path
+                self._log({
+                    "service": "gemini_story",
+                    "queueId": job.queue_id,
+                    "netType": net_type,
+                    "title": story_res["title"],
+                    "panels": len(panels),
+                    "panel_images_ok": ok_imgs,
+                    "prompt": job.prompt,
+                    "bytes": len(strip_jpg),
+                    "elapsed_s": round(time.monotonic() - t0, 2),
+                })
+                if self.ble_auto_print and get_active_mode() == "gemini":
+                    asyncio.create_task(self._ble_print_file(out_path, net_type, story_res["title"], preset.label_fr, raw_strip=True))
+            elif nt in KNOWLEDGE_NET_TYPES:
+                print(f"💡 Carte de connaissance (netType={net_type}) : « {job.prompt} »...", flush=True)
+                card_res, cover_res = await asyncio.gather(
+                    asyncio.to_thread(self.gemini.generate_knowledge_card, job.prompt, "3"),
+                    asyncio.to_thread(self.gemini.generate_image, full_prompt),
+                    return_exceptions=True,
+                )
+                if isinstance(card_res, Exception):
+                    raise card_res
+                cover_bytes = None if isinstance(cover_res, Exception) else cover_res[0]
+                card_jpg = await asyncio.to_thread(
+                    render_knowledge_card,
+                    card_res["title"],
+                    card_res["facts"],
+                    card_res.get("takeaway", ""),
+                    cover_bytes,
+                )
+                out_path.write_bytes(card_jpg)
+                job.img_path = out_path
+                self._log({
+                    "service": "gemini_knowledge",
+                    "queueId": job.queue_id,
+                    "netType": net_type,
+                    "title": card_res["title"],
+                    "facts": len(card_res["facts"]),
+                    "prompt": job.prompt,
+                    "bytes": len(card_jpg),
+                    "elapsed_s": round(time.monotonic() - t0, 2),
+                })
+                if self.ble_auto_print and get_active_mode() == "gemini":
+                    asyncio.create_task(self._ble_print_file(out_path, net_type, card_res["title"], preset.label_fr, raw_strip=True))
+            elif nt in POSTIT_NET_TYPES:
+                print(f"📝 Post-it (netType={net_type}) : « {job.prompt} »...", flush=True)
+                cover_bytes = None
+                try:
+                    cover_bytes, _m, _used = await asyncio.to_thread(self.gemini.generate_image, full_prompt)
+                except Exception:
+                    pass
+                note_jpg = await asyncio.to_thread(render_postit_card, job.prompt, cover_bytes)
+                out_path.write_bytes(note_jpg)
+                job.img_path = out_path
+                self._log({
+                    "service": "gemini_postit",
+                    "queueId": job.queue_id,
+                    "netType": net_type,
+                    "prompt": job.prompt,
+                    "bytes": len(note_jpg),
+                    "elapsed_s": round(time.monotonic() - t0, 2),
+                })
+                if self.ble_auto_print and get_active_mode() == "gemini":
+                    asyncio.create_task(self._ble_print_file(out_path, net_type, job.prompt, preset.label_fr, raw_strip=True))
+            else:
+                print(f"🎨 Génération Gemini ({preset.label_fr}, netType={net_type}) : « {job.prompt} »...", flush=True)
+                raw_img, _mime, model_used = await asyncio.to_thread(self.gemini.generate_image, full_prompt)
+                thermal_jpg = await asyncio.to_thread(optimize_for_thermal, raw_img, 384, 92)
+                out_path.write_bytes(thermal_jpg)
+                job.img_path = out_path
+                self._log({
+                    "service": "gemini_img",
+                    "queueId": job.queue_id,
+                    "netType": net_type,
+                    "style": preset.label_fr,
+                    "model": model_used,
+                    "prompt": job.prompt,
+                    "bytes": len(thermal_jpg),
+                    "elapsed_s": round(time.monotonic() - t0, 2),
+                })
+                if self.ble_auto_print and get_active_mode() == "gemini":
+                    asyncio.create_task(self._ble_print_file(out_path, net_type, job.prompt, preset.label_fr))
         except Exception as exc:
             job.error = str(exc)
             self._log({"service": "gemini_img", "queueId": job.queue_id, "netType": net_type, "error": str(exc)})

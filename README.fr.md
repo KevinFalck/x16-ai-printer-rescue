@@ -86,5 +86,11 @@ cat monitor.log                                        # Voir l'historique des v
 launchctl bootout "gui/$(id -u)/com.x16.frogtosea-monitor" && rm -f ~/Library/LaunchAgents/com.x16.frogtosea-monitor.plist
 ```
 
+## Nouveautés : Mini BD, Cartes & Marge de découpe
+- **Mode Histoire (`netType=12` / `10`) → vraie Mini BD 3 cases :** script court et drôle, bulles de dialogue géantes en gras (`23 px`), onomatopées (`AHOY !`, `COINC !`, `YOUPI !`) et 3 dessins cohérents générés en parallèle (`STORY_PANELS=3` par défaut, réglable à `1` dans `.env` pour coût minimal).
+- **Cartes de connaissance (`netType=9`) :** fiche *« Le saviez-vous ? »* illustrée avec 3 faits courts et encadré *« À retenir »*.
+- **Post-it (`netType=8`) :** cadre pense-bête avec petit dessin et lignes pointillées.
+- **Marge de découpe (`BLE_FEED_LINES=280`) :** avance papier d'environ `35 mm` découpée en paquets `0xA1` de `120` lignes max pour ne plus jamais couper le bas du dessin.
+
 ## Détails complets
-Voir [README.md](README.md) pour le schéma Mermaid, les 10 styles (`netType` 1–10), le sweet spot coût/vitesse (`gemini-3-flash-preview` voix enfant + `gemini-3.1-flash-lite-image` ~0,03 €/dessin), le protocole HTTP/BLE documenté et le dépannage (`HTTP 402`, permissions Bluetooth macOS).
+Voir [README.md](README.md) pour le schéma Mermaid, les 10 styles (`netType` 1–12), le sweet spot coût/vitesse (`gemini-3-flash-preview` voix enfant + `gemini-3.1-flash-lite-image` ~0,03 €/dessin), le protocole HTTP/BLE documenté et le dépannage (`HTTP 402`, permissions Bluetooth macOS).
