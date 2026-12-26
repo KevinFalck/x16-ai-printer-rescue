@@ -18,7 +18,7 @@ from PIL import Image, ImageOps
 
 DEFAULT_ADDR = os.environ.get("BLE_ADDR", "").strip() or None
 TARGET_NAME = os.environ.get("BLE_DEVICE_NAME", "Audio Print").strip()
-DEFAULT_FEED_LINES = int(os.environ.get("BLE_FEED_LINES", "160"))
+DEFAULT_FEED_LINES = int(os.environ.get("BLE_FEED_LINES", "135"))
 AE01 = "0000ae01-0000-1000-8000-00805f9b34fb"
 AE02 = "0000ae02-0000-1000-8000-00805f9b34fb"
 
@@ -92,7 +92,7 @@ def image_to_rows(
             im = im.resize((target_w, new_h), Image.Resampling.LANCZOS)
 
             # Center on a pure-white 384px canvas with tight balanced bottom padding
-            canvas = Image.new("L", (WIDTH, new_h + 26), 255)
+            canvas = Image.new("L", (WIDTH, new_h + 22), 255)
             canvas.paste(im, ((WIDTH - target_w) // 2, 8))
 
         if dither:
