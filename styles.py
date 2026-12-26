@@ -97,9 +97,10 @@ STYLES: dict[int, StylePreset] = {
         key="knowledge_card",
         label_fr="Cartes de connaissance",
         prompt_template=(
-            "Clear accurate black-and-white educational diagram / illustration of: {subject}. "
-            "Crisp bold black ink outlines on pure solid white background, unshaded clean interiors, "
-            "encyclopedia kids-book drawing style, no text, no labels, no border (text is typeset separately)."
+            "Rich detailed accurate black-and-white kids' encyclopedia illustration of: {subject}. "
+            "Crisp bold black ink outlines on pure solid white background, clean unshaded white interiors, "
+            "do NOT fill animals, objects, or water in solid black, charming natural-history book style, "
+            "no text, no labels, no border (text is typeset separately)."
         ),
     ),
     10: StylePreset(

@@ -519,6 +519,10 @@ class X16GeminiServer:
                     card_res["facts"],
                     card_res.get("takeaway", ""),
                     cover_bytes,
+                    card_res.get("subtitle", ""),
+                    card_res.get("stats", []),
+                    card_res.get("wow_fact", ""),
+                    card_res.get("quiz", {}),
                 )
                 out_path.write_bytes(card_jpg)
                 job.img_path = out_path

@@ -199,19 +199,40 @@ class GeminiClient:
         raise RuntimeError(f"Story generation failed across models {self.stt_models}: {last_err}")
 
     def generate_knowledge_card(self, subject: str, language_id: str = "3") -> dict:
-        """Generate a fun, accurate educational flashcard (title, 3 facts, takeaway)."""
+        """Generate a rich, collectible kids' encyclopedia flashcard with stats, facts, wow-fact & upside-down quiz."""
         lang = LANGUAGE_NAMES.get(str(language_id), "fr")
         if lang == "fr":
             prompt = (
-                f"Crée une carte de connaissance ludique, claire et exacte pour un enfant de 6 à 10 ans "
+                f"Crée une SUPER fiche encyclopédie illustrée pour un enfant de 6 à 10 ans (style Images Doc / Curionautes) "
                 f"sur le sujet : « {subject} ».\n"
-                "Réponds UNIQUEMENT en JSON valide sans markdown :\n"
-                '{"title": "Titre court", "facts": ["Fait 1 (15 mots max)", "Fait 2 (15 mots max)", "Fait 3 (15 mots max)"], "takeaway": "Phrase courte à retenir"}'
+                "Consignes : informations 100 % exactes, passionnantes, vivantes et accessibles.\n"
+                "Réponds UNIQUEMENT en JSON valide sans markdown avec ces clés exactes :\n"
+                "{\n"
+                '  "title": "Titre court (2 à 4 mots)",\n'
+                '  "subtitle": "Catégorie courte (ex: Mammifère marin • Océans)",\n'
+                '  "stats": [\n'
+                '    {"label": "MOT CLÉ 1", "value": "Court (ex: 12 m)"},\n'
+                '    {"label": "MOT CLÉ 2", "value": "Court (ex: 8 t)"},\n'
+                '    {"label": "MOT CLÉ 3", "value": "1 mot (ex: Carnivore)"}\n'
+                "  ],\n"
+                '  "facts": [\n'
+                '    "Fait passionnant 1 (15 à 24 mots, clair et précis)",\n'
+                '    "Fait passionnant 2 (15 à 24 mots)",\n'
+                '    "Fait passionnant 3 (15 à 24 mots)",\n'
+                '    "Fait passionnant 4 (15 à 24 mots)"\n'
+                "  ],\n"
+                '  "wow_fact": "Un record ou secret incroyable qui épate (12 à 20 mots)",\n'
+                '  "quiz": {"question": "Question rigolote et facile ? (10 à 16 mots)", "answer": "Réponse courte (1 à 5 mots)"},\n'
+                '  "takeaway": "Phrase courte à retenir (8 à 14 mots)"\n'
+                "}"
             )
         else:
             prompt = (
-                f"Create a fun, accurate educational flashcard for kids ages 6-10 about: '{subject}'. "
-                'Reply ONLY with valid JSON: {"title": "...", "facts": ["...", "...", "..."], "takeaway": "..."}'
+                f"Create a rich, accurate kids' encyclopedia card (ages 6-10) about: '{subject}'. "
+                'Reply ONLY with valid JSON: {"title": "...", "subtitle": "...", '
+                '"stats": [{"label": "...", "value": "..."}, {"label": "...", "value": "..."}, {"label": "...", "value": "..."}], '
+                '"facts": ["...", "...", "...", "..."], "wow_fact": "...", '
+                '"quiz": {"question": "...", "answer": "..."}, "takeaway": "..."}'
             )
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -220,16 +241,32 @@ class GeminiClient:
         last_err: Exception | None = None
         for model in self.stt_models:
             try:
-                data = self._post_json(model, payload, timeout=14.0)
+                data = self._post_json(model, payload, timeout=16.0)
                 parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
                 raw_txt = "".join(p.get("text", "") for p in parts if p.get("text")).strip()
                 if raw_txt.startswith("```"):
                     raw_txt = raw_txt.strip("`").lstrip("json").strip()
                 parsed = json.loads(raw_txt)
                 if parsed.get("title") and isinstance(parsed.get("facts"), list):
+                    stats_clean = []
+                    for st in (parsed.get("stats") or [])[:3]:
+                        if isinstance(st, dict) and st.get("label") and st.get("value"):
+                            stats_clean.append({
+                                "label": str(st["label"]).strip().upper()[:12],
+                                "value": str(st["value"]).strip()[:14],
+                            })
+                    q_raw = parsed.get("quiz") if isinstance(parsed.get("quiz"), dict) else {}
+                    quiz_clean = {
+                        "question": str(q_raw.get("question", "")).strip(),
+                        "answer": str(q_raw.get("answer", "")).strip(),
+                    }
                     return {
                         "title": str(parsed["title"]).strip(),
+                        "subtitle": str(parsed.get("subtitle", "")).strip(),
+                        "stats": stats_clean,
                         "facts": [str(x).strip() for x in parsed["facts"] if str(x).strip()][:4],
+                        "wow_fact": str(parsed.get("wow_fact", "")).strip(),
+                        "quiz": quiz_clean,
                         "takeaway": str(parsed.get("takeaway", "")).strip(),
                     }
             except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:

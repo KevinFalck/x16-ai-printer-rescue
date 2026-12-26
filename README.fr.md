@@ -89,7 +89,7 @@ launchctl bootout "gui/$(id -u)/com.x16.frogtosea-monitor" && rm -f ~/Library/La
 ## Nouveautés : Mini BD, Cartes & Marge de découpe
 - **Mode Histoire (`netType=12` / `10`) → vraie Mini BD 4 cases :** aventure complète en 4 actes avec cartouches narratifs, **dialogues à 2 personnages** en grosses bulles (`20–22 px` gras), onomatopées (`AHOY !`, `PLOP !`, `YOUPI !`), morale finale et 4 dessins générés en parallèle (`STORY_PANELS=4` par défaut, réglable `1` à `6` dans `.env`).
 - **Impression BLE ultra-fiable (`ble_printer.py`) :** écritures alignées sur des trames `0xA2` complètes (`2 × 56 = 112` octets, aucune ligne coupée entre deux paquets), rythme adapté à la densité noire et micro-pause toutes les `100` lignes.
-- **Cartes de connaissance (`netType=9`) :** fiche *« Le saviez-vous ? »* illustrée avec 3 faits courts et encadré *« À retenir »*.
+- **Cartes de connaissance (`netType=9`) → vraie Fiche Découverte :** grande illustration, grille de **3 chiffres clés** (auto-ajustée), **4 faits détaillés (`21 px`)**, encadré **« Fait incroyable ! »**, **Mini Quiz avec réponse à l'envers** et encadré *« À retenir »*.
 - **Post-it (`netType=8`) :** cadre pense-bête avec petit dessin et lignes pointillées.
 - **Marge de découpe (`BLE_FEED_LINES=160`) :** avance papier d'environ `20 mm` découpée en paquets `0xA1` de `120` lignes max pour ne plus couper le bas du dessin sans gaspiller de papier.
 

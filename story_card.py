@@ -375,49 +375,81 @@ def render_knowledge_card(
     facts: list[str],
     takeaway: str,
     cover_bytes: bytes | None = None,
+    subtitle: str = "",
+    stats: list[dict[str, str]] | None = None,
+    wow_fact: str = "",
+    quiz: dict[str, str] | None = None,
     width: int = WIDTH,
 ) -> bytes:
-    """High-contrast 384px educational flashcard in crisp, big French text."""
-    pad_x = 18
-    max_text_w = width - pad_x * 2
+    """Rich, collectible 384px encyclopedia card with big illustration, stats grid, facts, wow-box & upside-down quiz."""
+    pad_x = 16
+    inner_w = width - pad_x * 2
 
     font_tag = _load_font(FONT_BOLD_CANDIDATES, 17)
-    font_title = _load_font(FONT_BOLD_CANDIDATES, 26)
+    font_title = _load_font(FONT_BOLD_CANDIDATES, 28)
+    font_sub = _load_font(FONT_BOLD_CANDIDATES, 17)
+    font_stat_lbl = _load_font(FONT_BOLD_CANDIDATES, 14)
+    font_stat_val = _load_font(FONT_BOLD_CANDIDATES, 18)
     font_fact = _load_font(FONT_REGULAR_CANDIDATES, 21)
     font_lbl = _load_font(FONT_BOLD_CANDIDATES, 17)
+    font_wow = _load_font(FONT_BOLD_CANDIDATES, 20)
+    font_quiz_ans = _load_font(FONT_BOLD_CANDIDATES, 17)
 
     scratch = ImageDraw.Draw(Image.new("L", (width, 100), 255))
-    title_lines = _wrap_text(scratch, title.strip() or "Découverte", font_title, max_text_w - 16)
-    fact_blocks = [_wrap_text(scratch, f.strip(), font_fact, max_text_w - 40) for f in facts[:4] if f.strip()]
-    take_lines = _wrap_text(scratch, takeaway.strip(), font_fact, max_text_w - 28) if takeaway.strip() else []
-    cover_img = _prepare_cover(cover_bytes, target_w=width - 52, max_h=270) if cover_bytes else None
+    title_lines = _wrap_text(scratch, title.strip().upper() or "DÉCOUVERTE", font_title, inner_w - 14)[:2]
+    sub_lines = _wrap_text(scratch, subtitle.strip(), font_sub, inner_w - 14)[:2] if subtitle.strip() else []
+    stat_items = [s for s in (stats or [])[:3] if s.get("label") and s.get("value")]
+    fact_blocks = [_wrap_text(scratch, f.strip(), font_fact, inner_w - 40) for f in facts[:4] if f.strip()]
+    wow_lines = _wrap_text(scratch, wow_fact.strip(), font_wow, inner_w - 28) if wow_fact.strip() else []
+    q_text = str((quiz or {}).get("question", "")).strip()
+    q_ans = str((quiz or {}).get("answer", "")).strip()
+    q_lines = _wrap_text(scratch, q_text, font_wow, inner_w - 28) if q_text else []
+    take_lines = _wrap_text(scratch, takeaway.strip(), font_fact, inner_w - 28) if takeaway.strip() else []
+    cover_img = _prepare_cover(cover_bytes, target_w=inner_w - 12, max_h=330) if cover_bytes else None
 
-    y = 20 + 44 + len(title_lines) * 32 + 14
+    # Measure total height accurately
+    y = 20 + 44 + len(title_lines) * 34
+    if sub_lines:
+        y += len(sub_lines) * 22 + 8
+    y += 10
     if cover_img is not None:
         y += cover_img.height + 24
+    if stat_items:
+        y += 62 + 16
     for lines in fact_blocks:
-        y += max(28, len(lines) * 26) + 14
+        y += max(30, len(lines) * 26) + 16
+    if wow_lines:
+        y += 32 + len(wow_lines) * 26 + 32
+    if q_lines:
+        q_ans_h = 42 if q_ans else 0
+        y += 32 + len(q_lines) * 26 + q_ans_h + 30
     if take_lines:
-        y += 30 + len(take_lines) * 26 + 26
-    y += 30
+        y += 30 + len(take_lines) * 26 + 30
+    y += 28
 
     canvas = Image.new("L", (width, y), 255)
     draw = ImageDraw.Draw(canvas)
-    draw.rounded_rectangle([8, 8, width - 8, y - 8], radius=14, outline=0, width=3)
+    draw.rounded_rectangle([7, 7, width - 7, y - 7], radius=14, outline=0, width=3)
 
+    # 1. Header ribbon + stars + BIG title + subtitle
     cur = 20
-    draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + 32], radius=8, fill=0)
-    tag = "LE SAVAIS-TU ?"
-    tb = draw.textbbox((0, 0), tag, font=font_tag)
-    draw.text(((width - (tb[2] - tb[0])) // 2, cur + 6), tag, fill=255, font=font_tag)
+    draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + 34], radius=9, fill=0)
+    draw.text((width // 2, cur + 17), "FICHE DÉCOUVERTE", fill=255, font=font_tag, anchor="mm")
+    _draw_star(draw, pad_x + 22, cur + 17, 7.5, 3.2, fill=255)
+    _draw_star(draw, width - pad_x - 22, cur + 17, 7.5, 3.2, fill=255)
     cur += 44
 
     for line in title_lines:
-        lb = draw.textbbox((0, 0), line, font=font_title)
-        draw.text(((width - (lb[2] - lb[0])) // 2, cur), line, fill=0, font=font_title)
-        cur += 32
+        draw.text((width // 2, cur + 15), line, fill=0, font=font_title, anchor="mm")
+        cur += 34
+    if sub_lines:
+        for line in sub_lines:
+            draw.text((width // 2, cur + 10), line, fill=0, font=font_sub, anchor="mm")
+            cur += 22
+        cur += 8
     cur += 8
 
+    # 2. Big crisp illustration
     if cover_img is not None:
         box_x0 = (width - cover_img.width) // 2 - 6
         box_x1 = box_x0 + cover_img.width + 12
@@ -425,25 +457,86 @@ def render_knowledge_card(
         canvas.paste(cover_img, (box_x0 + 6, cur + 6))
         cur += cover_img.height + 24
 
+    # 3. 3-column mini stats grid (ID-card feel!)
+    if stat_items:
+        n = len(stat_items)
+        gap = 8
+        box_w = (inner_w - gap * (n - 1)) // n
+        box_h = 62
+        for i, st in enumerate(stat_items):
+            bx0 = pad_x + i * (box_w + gap)
+            bx1 = bx0 + box_w
+            draw.rounded_rectangle([bx0, cur, bx1, cur + box_h], radius=8, fill=255, outline=0, width=2)
+            draw.line([(bx0 + 6, cur + 24), (bx1 - 6, cur + 24)], fill=0, width=1)
+            cx = (bx0 + bx1) // 2
+            lbl_s = st["label"][:12]
+            val_s = st["value"]
+            draw.text((cx, cur + 13), lbl_s, fill=0, font=font_stat_lbl, anchor="mm")
+            # Auto-fit stat value font so it never overflows the box edges
+            fit_font = font_stat_val
+            for fsz in (18, 16, 14, 12):
+                cand = _load_font(FONT_BOLD_CANDIDATES, fsz)
+                if draw.textbbox((0, 0), val_s, font=cand)[2] <= box_w - 10:
+                    fit_font = cand
+                    break
+                fit_font = cand
+            draw.text((cx, cur + 43), val_s, fill=0, font=fit_font, anchor="mm")
+        cur += box_h + 16
+
+    # 4. Numbered facts (bigger 21px text, generous breathing room)
     for idx, lines in enumerate(fact_blocks, 1):
-        draw.ellipse([pad_x, cur + 1, pad_x + 26, cur + 27], fill=0)
-        draw.text((pad_x + 13, cur + 14), str(idx), fill=255, font=font_lbl, anchor="mm")
+        draw.ellipse([pad_x, cur + 1, pad_x + 28, cur + 29], fill=0)
+        draw.text((pad_x + 14, cur + 15), str(idx), fill=255, font=font_lbl, anchor="mm")
         fy = cur
         for line in lines:
-            draw.text((pad_x + 36, fy), line, fill=0, font=font_fact)
+            draw.text((pad_x + 38, fy), line, fill=0, font=font_fact)
             fy += 26
-        cur = max(cur + 28, fy) + 14
+        cur = max(cur + 30, fy) + 16
 
+    # 5. Highlighted "FAIT INCROYABLE !" callout box
+    if wow_lines:
+        box_h = 34 + len(wow_lines) * 26 + 14
+        draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + box_h], radius=10, outline=0, width=2)
+        draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + 28], radius=9, fill=0)
+        draw.rectangle([pad_x, cur + 16, width - pad_x, cur + 28], fill=0)
+        draw.text((width // 2, cur + 14), "FAIT INCROYABLE !", fill=255, font=font_lbl, anchor="mm")
+        _draw_star(draw, pad_x + 20, cur + 14, 6.5, 2.8, fill=255)
+        _draw_star(draw, width - pad_x - 20, cur + 14, 6.5, 2.8, fill=255)
+        wy = cur + 36
+        for line in wow_lines:
+            draw.text((width // 2, wy + 12), line, fill=0, font=font_wow, anchor="mm")
+            wy += 26
+        cur += box_h + 16
+
+    # 6. Interactive MINI QUIZ with upside-down answer!
+    if q_lines:
+        q_ans_h = 42 if q_ans else 0
+        box_h = 32 + len(q_lines) * 26 + q_ans_h + 14
+        draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + box_h], radius=10, outline=0, width=2)
+        draw.text((width // 2, cur + 16), "MINI QUIZ", fill=0, font=font_lbl, anchor="mm")
+        qy = cur + 32
+        for line in q_lines:
+            draw.text((width // 2, qy + 12), line, fill=0, font=font_wow, anchor="mm")
+            qy += 26
+        if q_ans:
+            qy += 6
+            for dx in range(pad_x + 14, width - pad_x - 14, 9):
+                draw.line([(dx, qy), (min(dx + 4, width - pad_x - 14), qy)], fill=0, width=1)
+            # Render answer upside-down on a tiny strip so the kid has to flip the paper to peek!
+            ans_strip = Image.new("L", (inner_w - 20, 26), 255)
+            adraw = ImageDraw.Draw(ans_strip)
+            adraw.text((ans_strip.width // 2, 13), f"Rép. : {q_ans}", fill=0, font=font_quiz_ans, anchor="mm")
+            canvas.paste(ans_strip.rotate(180), (pad_x + 10, qy + 10))
+        cur += box_h + 16
+
+    # 7. Takeaway closing box
     if take_lines:
         box_h = 30 + len(take_lines) * 26 + 14
-        draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + box_h], radius=8, outline=0, width=2)
-        lbl = "À RETENIR"
-        mb = draw.textbbox((0, 0), lbl, font=font_lbl)
-        draw.text(((width - (mb[2] - mb[0])) // 2, cur + 6), lbl, fill=0, font=font_lbl)
-        ty = cur + 30
+        draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + box_h], radius=9, outline=0, width=2)
+        draw.text((width // 2, cur + 15), "À RETENIR", fill=0, font=font_lbl, anchor="mm")
+        ty = cur + 31
         for line in take_lines:
-            lb = draw.textbbox((0, 0), line, font=font_fact)
-            draw.text(((width - (lb[2] - lb[0])) // 2, ty), line, fill=0, font=font_fact)
+            draw.text((width // 2, ty + 12), line, fill=0, font=font_fact, anchor="mm")
             ty += 26
 
     return _to_jpeg(canvas)
