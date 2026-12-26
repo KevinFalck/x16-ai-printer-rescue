@@ -246,7 +246,7 @@ class X16GeminiServer:
             t0 = time.monotonic()
             env_vals = load_env_file(BASE_DIR / ".env")
             ble_env = os.environ.copy()
-            for k in ("BLE_ADDR", "BLE_DEVICE_NAME"):
+            for k in ("BLE_ADDR", "BLE_DEVICE_NAME", "BLE_FEED_LINES"):
                 if k not in ble_env and env_vals.get(k):
                     ble_env[k] = env_vals[k]
             proc = await asyncio.create_subprocess_exec(

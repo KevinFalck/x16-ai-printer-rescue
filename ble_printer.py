@@ -18,6 +18,7 @@ from PIL import Image, ImageOps
 
 DEFAULT_ADDR = os.environ.get("BLE_ADDR", "").strip() or None
 TARGET_NAME = os.environ.get("BLE_DEVICE_NAME", "Audio Print").strip()
+DEFAULT_FEED_LINES = int(os.environ.get("BLE_FEED_LINES", "180"))
 AE01 = "0000ae01-0000-1000-8000-00805f9b34fb"
 AE02 = "0000ae02-0000-1000-8000-00805f9b34fb"
 
@@ -111,7 +112,7 @@ async def print_image_ble(
     image_path: Path,
     addr: str | None = DEFAULT_ADDR,
     energy: int = 18000,
-    feed_lines: int = 100,
+    feed_lines: int = DEFAULT_FEED_LINES,
     dither: bool = False,
 ) -> dict:
     rows = image_to_rows(image_path, dither=dither)
