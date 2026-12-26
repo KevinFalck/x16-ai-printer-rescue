@@ -59,11 +59,11 @@ class GeminiClient:
         custom_img = os.environ.get("IMAGE_MODEL") or base_env.get("IMAGE_MODEL")
         self.stt_models = (custom_stt, *DEFAULT_STT_MODELS) if custom_stt else DEFAULT_STT_MODELS
         self.image_models = (custom_img, *DEFAULT_IMAGE_MODELS) if custom_img else DEFAULT_IMAGE_MODELS
-        raw_panels = os.environ.get("STORY_PANELS") or base_env.get("STORY_PANELS") or "3"
+        raw_panels = os.environ.get("STORY_PANELS") or base_env.get("STORY_PANELS") or "4"
         try:
-            self.story_panels = max(1, min(3, int(raw_panels)))
+            self.story_panels = max(1, min(6, int(raw_panels)))
         except ValueError:
-            self.story_panels = 3
+            self.story_panels = 4
 
     def _post_json(self, model: str, payload: dict, timeout: float) -> dict:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
@@ -117,34 +117,43 @@ class GeminiClient:
         raise RuntimeError(f"STT failed across models {self.stt_models}: {last_err}")
 
     def generate_story(self, subject: str, language_id: str = "3", num_panels: int | None = None) -> dict:
-        """Generate a short, punchy kids' comic/BD script in JSON (title, characters_en, panels)."""
-        count = max(1, min(3, num_panels if num_panels is not None else self.story_panels))
+        """Generate a rich, funny kids' comic/BD script in JSON (title, characters_en, panels, ending)."""
+        count = max(1, min(6, num_panels if num_panels is not None else self.story_panels))
         lang = LANGUAGE_NAMES.get(str(language_id), "fr")
         if lang == "fr":
             prompt = (
-                f"Crée une mini bande dessinée (BD) drôle, dynamique et super simple pour un enfant de 5 à 8 ans "
+                f"Crée une vraie petite bande dessinée (BD) drôle, rythmée et captivante pour un enfant de 5 à 8 ans "
                 f"sur le thème : « {subject} ».\n"
-                f"Consignes STRICTES (format imprimante thermique 58 mm, texte TRÈS court et GROS) :\n"
-                f"- Exactement {count} cases (début, péripétie rigolote, chute joyeuse).\n"
-                "- title : titre court et accrocheur (2 à 5 mots max).\n"
-                "- characters_en : description visuelle TRÈS précise en anglais du ou des héros (pour qu'ils soient "
-                "identiques dans chaque case, ex: 'a cute little pirate cat named Sullivan wearing a bandana and striped shirt').\n"
+                f"Consignes STRICTES (format BD thermique 58 mm, facile et super agréable à lire) :\n"
+                f"- Exactement {count} cases formant une vraie aventure complète : "
+                "Case 1 (départ / mission), Case 2 (rencontre avec un allié ou indice drôle), "
+                "Case 3 (péripétie rigolote / petit obstacle surprise), Case 4 (réussite et chute joyeuse) !\n"
+                "- title : titre court et fun (2 à 5 mots max).\n"
+                "- characters_en : description visuelle PRÉCISE en anglais du héros ET de son allié éventuel "
+                "(pour garder la même apparence dans toutes les cases, sans gros aplats sombres/noirs, ex: 'Sullivan, a cheerful 6-year-old boy pirate "
+                "with a bandana, striped shirt and wooden sword; and Coco, a tiny friendly parrot').\n"
+                "- ending : petite phrase de fin rigolote ou morale douce (6 à 12 mots max).\n"
                 "- Pour chaque case :\n"
-                "  * scene_en : action et décor simples en anglais (sans texte, sans bulles).\n"
-                "  * bubble : UNE seule bulle de dialogue rigolote et très courte en français (8 mots MAX, phrases simples !).\n"
-                "  * caption : mini bandeau optionnel (0 à 4 mots max, sinon \"\").\n"
-                "  * sfx : onomatopée courte optionnelle en MAJUSCULES (ex: \"SPLASH !\", \"MIAM !\", \"AHOY !\", ou \"\").\n"
-                "  * side : alterne \"left\", \"right\", \"left\".\n"
+                "  * scene_en : action vivante et décor détaillé en anglais (sans texte, sans bulles).\n"
+                "  * caption : cartouche narratif court en haut de la case (6 à 10 mots, raconte vraiment l'histoire !).\n"
+                "  * bubble : bulle principale vivante et drôle en français (6 à 12 mots max).\n"
+                "  * bubble2 : DEUXIÈME petite bulle de réponse d'un autre personnage (ou du héros qui s'exclame) "
+                "sur au moins 2 cases (5 à 9 mots max, sinon \"\").\n"
+                "  * sfx : onomatopée courte en MAJUSCULES (ex: \"SPLASH !\", \"AHOY !\", \"CRAC !\", \"MIAM !\", \"YOUPI !\").\n"
+                "  * side : alterne \"left\", \"right\", \"left\", \"right\".\n"
                 "- Contenu bienveillant (si l'enfant parle de 'chasser', transforme en 'observer / retrouver').\n"
                 "Réponds UNIQUEMENT en JSON valide sans markdown :\n"
-                '{"title": "...", "characters_en": "...", "panels": [{"scene_en": "...", "caption": "...", "bubble": "...", "sfx": "...", "side": "left"}]}'
+                '{"title": "...", "characters_en": "...", "ending": "...", '
+                '"panels": [{"scene_en": "...", "caption": "...", "bubble": "...", "bubble2": "...", "sfx": "...", "side": "left"}]}'
             )
         else:
             prompt = (
-                f"Create a short, funny {count}-panel kids' comic strip (ages 5-8) about: '{subject}'. "
-                "Keep each speech bubble VERY short (max 8 words) and easy to read. "
-                'Reply ONLY with valid JSON: {"title": "...", "characters_en": "...", '
-                '"panels": [{"scene_en": "...", "caption": "", "bubble": "...", "sfx": "BOOM!", "side": "left"}]}'
+                f"Create a lively, complete {count}-panel kids' comic strip (ages 5-8) about: '{subject}'. "
+                "Include a real beginning, a funny friend/clue, a playful twist, and a happy ending. "
+                "Include short captions (6-10 words), expressive speech bubbles (6-12 words), "
+                "and optional reply bubbles (bubble2) on at least 2 panels. "
+                'Reply ONLY with valid JSON: {"title": "...", "characters_en": "...", "ending": "...", '
+                '"panels": [{"scene_en": "...", "caption": "...", "bubble": "...", "bubble2": "...", "sfx": "BOOM!", "side": "left"}]}'
             )
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -153,7 +162,7 @@ class GeminiClient:
         last_err: Exception | None = None
         for model in self.stt_models:
             try:
-                data = self._post_json(model, payload, timeout=16.0)
+                data = self._post_json(model, payload, timeout=18.0)
                 parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
                 raw_txt = "".join(p.get("text", "") for p in parts if p.get("text")).strip()
                 if raw_txt.startswith("```"):
@@ -173,6 +182,7 @@ class GeminiClient:
                             "scene_en": str(p.get("scene_en", "")).strip(),
                             "caption": str(p.get("caption", "")).strip(),
                             "bubble": str(p.get("bubble", "")).strip(),
+                            "bubble2": str(p.get("bubble2", "")).strip(),
                             "sfx": str(p.get("sfx", "")).strip().upper()[:14],
                             "side": side,
                         })
@@ -180,6 +190,7 @@ class GeminiClient:
                         return {
                             "title": str(parsed["title"]).strip(),
                             "characters_en": str(parsed.get("characters_en", "")).strip(),
+                            "ending": str(parsed.get("ending", "")).strip(),
                             "panels": panels,
                         }
             except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:

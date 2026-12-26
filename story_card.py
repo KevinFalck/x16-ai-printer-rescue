@@ -159,76 +159,97 @@ def render_story_card(
     title: str,
     panels: list[dict[str, str]],
     panel_images: list[bytes | None] | None = None,
+    ending: str = "",
     width: int = WIDTH,
 ) -> bytes:
-    """Render a bold, kid-friendly 384px BD (comic strip) with big speech bubbles & minimal text."""
+    """Render a rich, kid-friendly 384px BD (comic strip) with narration boxes, 1–2 speech bubbles & SFX."""
     pad_x = 12
     panel_w = width - pad_x * 2
     imgs = panel_images or []
 
     font_tag = _load_font(FONT_BOLD_CANDIDATES, 16)
-    font_title = _load_font(FONT_BOLD_CANDIDATES, 27)
-    font_caption = _load_font(FONT_BOLD_CANDIDATES, 18)
-    font_bubble = _load_font(FONT_BOLD_CANDIDATES, 23)
+    font_title = _load_font(FONT_BOLD_CANDIDATES, 26)
+    font_caption = _load_font(FONT_BOLD_CANDIDATES, 17)
+    font_bubble = _load_font(FONT_BOLD_CANDIDATES, 22)
+    font_bubble2 = _load_font(FONT_BOLD_CANDIDATES, 20)
     font_num = _load_font(FONT_BOLD_CANDIDATES, 18)
     font_sfx = _load_font(FONT_BOLD_CANDIDATES, 17)
+    font_end_note = _load_font(FONT_BOLD_CANDIDATES, 18)
     font_end = _load_font(FONT_BOLD_CANDIDATES, 21)
 
     scratch = ImageDraw.Draw(Image.new("L", (width, 100), 255))
     title_lines = _wrap_text(scratch, (title.strip() or "MINI BD").upper(), font_title, panel_w - 16)[:2]
+    ending_lines = _wrap_text(scratch, ending.strip(), font_end_note, panel_w - 30) if ending.strip() else []
+
+    def measure_bubble(text: str, font: ImageFont.ImageFont, line_h: int) -> tuple[list[str], int, int]:
+        if not text:
+            return [], 0, 0
+        lines = _wrap_text(scratch, text, font, panel_w - 48)
+        widest = max(scratch.textbbox((0, 0), ln, font=font)[2] for ln in lines)
+        bw = min(panel_w - 10, max(164, widest + 34))
+        bh = len(lines) * line_h + 22
+        return lines, bw, bh
 
     # Pre-measure every panel so canvas height is exact
     prepared: list[dict] = []
-    total_h = 14 + 34 + 12 + len(title_lines) * 33 + 14
+    total_h = 14 + 34 + 10 + len(title_lines) * 32 + 16
 
     for idx, p in enumerate(panels):
         caption = str(p.get("caption", "")).strip()
         bubble = str(p.get("bubble", "")).strip()
+        bubble2 = str(p.get("bubble2", "")).strip()
         sfx = str(p.get("sfx", "")).strip().upper()
         side = str(p.get("side", "left" if idx % 2 == 0 else "right")).strip().lower()
         if side not in ("left", "right"):
             side = "left" if idx % 2 == 0 else "right"
+        side2 = "right" if side == "left" else "left"
 
         raw_img = imgs[idx] if idx < len(imgs) else None
-        art = _prepare_cover(raw_img, target_w=panel_w - 14, max_h=265) if raw_img else None
+        art = _prepare_cover(raw_img, target_w=panel_w - 14, max_h=245) if raw_img else None
 
-        bubble_max_w = panel_w - 46
-        b_lines = _wrap_text(scratch, bubble, font_bubble, bubble_max_w) if bubble else []
-        cap_lines = _wrap_text(scratch, caption, font_caption, panel_w - 28)[:2] if caption else []
+        cap_lines = _wrap_text(scratch, caption, font_caption, panel_w - 24)[:2] if caption else []
+        b1_lines, b1_w, b1_h = measure_bubble(bubble, font_bubble, 27)
+        b2_lines, b2_w, b2_h = measure_bubble(bubble2, font_bubble2, 25)
 
-        b_h = (len(b_lines) * 28 + 24) if b_lines else 0
-        # Slight horizontal hug for short bubbles so they look like authentic comic bubbles!
-        if b_lines:
-            widest = max(scratch.textbbox((0, 0), ln, font=font_bubble)[2] for ln in b_lines)
-            bw = min(panel_w - 8, max(168, widest + 38))
-        else:
-            bw = 0
-
-        tail_h = 14 if (b_lines and art is not None) else 0
-        cap_h = (len(cap_lines) * 22 + 12) if cap_lines else 0
+        cap_h = (len(cap_lines) * 21 + 12) if cap_lines else 0
+        b1_tail = 12 if (b1_lines and (b2_lines or art is not None)) else 0
+        b2_tail = 13 if (b2_lines and art is not None) else 0
         art_h = (art.height + 16) if art is not None else 0
 
-        # Add clean breathing room inside panel block
-        if art is None and b_lines:
-            block_h = cap_h + (8 if cap_h else 0) + b_h + (28 if sfx else 10)
-        else:
-            block_h = cap_h + (6 if cap_h else 0) + b_h + tail_h + (2 if tail_h else 0) + art_h
+        block_h = 0
+        if cap_h:
+            block_h += cap_h + 6
+        if b1_lines:
+            block_h += b1_h + b1_tail + (4 if b2_lines else (2 if b1_tail else 6))
+        if b2_lines:
+            block_h += b2_h + b2_tail + (2 if b2_tail else 6)
+        if art is not None:
+            block_h += art_h
+        elif sfx:
+            block_h += 28
 
         prepared.append({
             "idx": idx + 1,
             "cap_lines": cap_lines,
             "cap_h": cap_h,
-            "b_lines": b_lines,
-            "b_w": bw,
-            "b_h": b_h,
-            "tail_h": tail_h,
+            "b1_lines": b1_lines,
+            "b1_w": b1_w,
+            "b1_h": b1_h,
+            "b1_tail": b1_tail,
+            "b2_lines": b2_lines,
+            "b2_w": b2_w,
+            "b2_h": b2_h,
+            "b2_tail": b2_tail,
             "sfx": sfx,
             "side": side,
+            "side2": side2,
             "art": art,
             "art_h": art_h,
         })
         total_h += block_h + 18
 
+    if ending_lines:
+        total_h += len(ending_lines) * 23 + 30
     total_h += 58  # FIN ! banner + clean white bottom margin
 
     canvas = Image.new("L", (width, total_h), 255)
@@ -238,74 +259,74 @@ def render_story_card(
     cur = 14
     draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + 32], radius=10, fill=0)
     tag = "MINI BD"
-    tb = draw.textbbox((0, 0), tag, font=font_tag)
-    draw.text(((width - (tb[2] - tb[0])) // 2, cur + 6), tag, fill=255, font=font_tag)
+    draw.text((width // 2, cur + 16), tag, fill=255, font=font_tag, anchor="mm")
     _draw_star(draw, pad_x + 24, cur + 16, 7.5, 3.2, fill=255)
     _draw_star(draw, width - pad_x - 24, cur + 16, 7.5, 3.2, fill=255)
-    cur += 44
+    cur += 42
 
     for line in title_lines:
-        lb = draw.textbbox((0, 0), line, font=font_title)
-        draw.text(((width - (lb[2] - lb[0])) // 2, cur), line, fill=0, font=font_title)
-        cur += 33
-    cur += 6
-    draw.line([(pad_x + 24, cur), (width - pad_x - 24, cur)], fill=0, width=3)
+        draw.text((width // 2, cur + 15), line, fill=0, font=font_title, anchor="mm")
+        cur += 32
+    cur += 4
+    draw.line([(pad_x + 28, cur), (width - pad_x - 28, cur)], fill=0, width=2)
     cur += 12
 
-    # 2. Comic Panels (Case 1, Case 2, Case 3...)
-    for item in prepared:
-        side = item["side"]
+    def draw_bubble_block(lines: list[str], bw: int, bh: int, bside: str, tail_h: int, font: ImageFont.ImageFont, line_h: int, points_down: bool) -> int:
+        if bside == "right":
+            bx1 = width - pad_x
+            bx0 = bx1 - bw
+        else:
+            bx0 = pad_x
+            bx1 = bx0 + bw
+        _draw_speech_bubble(draw, bx0, cur, bx1, cur + bh, tail_side=bside, tail_h=tail_h, points_down=points_down)
+        center_x = bx0 + bw // 2
+        ty = cur + 11 + line_h // 2
+        for ln in lines:
+            draw.text((center_x, ty), ln, fill=0, font=font, anchor="mm")
+            ty += line_h
+        return bh + tail_h
 
-        # Optional short caption bar
+    # 2. Comic Panels (Case 1..N)
+    for item in prepared:
+        # Narration box (cartouche BD, crisp 2px outline to avoid heavy black bars)
         if item["cap_lines"]:
             cap_h = item["cap_h"]
-            draw.rectangle([pad_x, cur, width - pad_x, cur + cap_h], fill=255, outline=0, width=2)
-            cy = cur + 6
+            draw.rounded_rectangle([pad_x, cur, width - pad_x, cur + cap_h], radius=5, fill=255, outline=0, width=2)
+            cy = cur + 6 + 10
             for ln in item["cap_lines"]:
-                lb = draw.textbbox((0, 0), ln, font=font_caption)
-                draw.text(((width - (lb[2] - lb[0])) // 2, cy), ln, fill=0, font=font_caption)
-                cy += 22
+                draw.text((width // 2, cy), ln, fill=0, font=font_caption, anchor="mm")
+                cy += 21
             cur += cap_h + 6
 
-        # Big rounded speech bubble pointing down into the illustration
-        if item["b_lines"]:
-            bw = item["b_w"]
-            bh = item["b_h"]
-            if side == "right":
-                bx1 = width - pad_x
-                bx0 = bx1 - bw
-            else:
-                bx0 = pad_x
-                bx1 = bx0 + bw
-            _draw_speech_bubble(
-                draw,
-                bx0,
-                cur,
-                bx1,
-                cur + bh,
-                tail_side=side,
-                tail_h=item["tail_h"],
+        # Primary speech bubble
+        if item["b1_lines"]:
+            used = draw_bubble_block(
+                item["b1_lines"], item["b1_w"], item["b1_h"], item["side"],
+                item["b1_tail"], font_bubble, 27,
+                points_down=(item["b2_lines"] != [] or item["art"] is not None),
+            )
+            cur += used + (4 if item["b2_lines"] else (2 if item["b1_tail"] else 6))
+
+        # Optional reply bubble on opposite side (true 2-character BD exchange!)
+        if item["b2_lines"]:
+            used = draw_bubble_block(
+                item["b2_lines"], item["b2_w"], item["b2_h"], item["side2"],
+                item["b2_tail"], font_bubble2, 25,
                 points_down=(item["art"] is not None),
             )
-            ty = cur + 11
-            for ln in item["b_lines"]:
-                lb = draw.textbbox((0, 0), ln, font=font_bubble)
-                draw.text((bx0 + (bw - (lb[2] - lb[0])) // 2, ty), ln, fill=0, font=font_bubble)
-                ty += 28
-            cur += bh + item["tail_h"] + (2 if item["tail_h"] else 6)
+            cur += used + (2 if item["b2_tail"] else 6)
 
         # Panel art frame (with numbered corner badge + optional SFX starburst!)
         art = item["art"]
         if art is not None:
             frame_h = item["art_h"]
             fx0, fy0, fx1, fy1 = pad_x, cur, width - pad_x, cur + frame_h
-            draw.rounded_rectangle([fx0, fy0, fx1, fy1], radius=10, fill=255, outline=0, width=3)
+            draw.rounded_rectangle([fx0, fy0, fx1, fy1], radius=10, fill=255, outline=0, width=2)
             canvas.paste(art, (fx0 + (panel_w - art.width) // 2, fy0 + 8))
 
             # Numbered case badge (top-left)
             draw.ellipse([fx0 + 7, fy0 + 7, fx0 + 35, fy0 + 35], fill=0, outline=255, width=2)
-            ns = str(item["idx"])
-            draw.text((fx0 + 21, fy0 + 21), ns, fill=255, font=font_num, anchor="mm")
+            draw.text((fx0 + 21, fy0 + 21), str(item["idx"]), fill=255, font=font_num, anchor="mm")
 
             # Optional comic SFX starburst (top-right)
             sfx = item["sfx"]
@@ -321,24 +342,31 @@ def render_story_card(
 
             cur += frame_h + 18
         else:
-            # Text-only fallback if image call failed or STORY_PANELS=1 on panel 2/3
             sfx = item["sfx"]
             if sfx:
                 sb = draw.textbbox((0, 0), sfx, font=font_sfx)
                 sw = sb[2] - sb[0]
-                cx = width - pad_x - max(46, sw // 2 + 18) if side == "left" else pad_x + max(46, sw // 2 + 18)
+                cx = width - pad_x - max(46, sw // 2 + 18) if item["side"] == "left" else pad_x + max(46, sw // 2 + 18)
                 cy = cur + 10
                 _draw_starburst(draw, cx, cy, max(44, sw * 0.68 + 12), 18, spikes=10, fill=255, outline=0, width=2)
                 draw.text((cx, cy), sfx, fill=0, font=font_sfx, anchor="mm")
                 cur += 28
             cur += 12
 
-    # 3. Clean comic ending banner + white bottom breathing room
-    draw.line([(pad_x + 10, cur + 13), (width // 2 - 48, cur + 13)], fill=0, width=3)
-    draw.line([(width // 2 + 48, cur + 13), (width - pad_x - 10, cur + 13)], fill=0, width=3)
-    fin = "FIN !"
-    fb = draw.textbbox((0, 0), fin, font=font_end)
-    draw.text(((width - (fb[2] - fb[0])) // 2, cur), fin, fill=0, font=font_end)
+    # 3. Optional closing punchline / mini moral box
+    if ending_lines:
+        eb_h = len(ending_lines) * 23 + 18
+        draw.rounded_rectangle([pad_x + 8, cur, width - pad_x - 8, cur + eb_h], radius=10, fill=255, outline=0, width=2)
+        ey = cur + 9 + 11
+        for ln in ending_lines:
+            draw.text((width // 2, ey), ln, fill=0, font=font_end_note, anchor="mm")
+            ey += 23
+        cur += eb_h + 12
+
+    # 4. Clean comic ending banner + white bottom breathing room
+    draw.line([(pad_x + 12, cur + 13), (width // 2 - 48, cur + 13)], fill=0, width=2)
+    draw.line([(width // 2 + 48, cur + 13), (width - pad_x - 12, cur + 13)], fill=0, width=2)
+    draw.text((width // 2, cur + 13), "FIN !", fill=0, font=font_end, anchor="mm")
     return _to_jpeg(canvas)
 
 

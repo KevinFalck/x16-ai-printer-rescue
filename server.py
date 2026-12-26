@@ -255,7 +255,7 @@ class X16GeminiServer:
             return
         cmd = [str(BLE_PYTHON), str(BLE_PRINTER_SCRIPT), str(image_path)]
         if raw_strip:
-            cmd.extend(["--raw-strip", "--max-height", "2600"])
+            cmd.extend(["--raw-strip", "--max-height", "3200"])
         elif str(net_type).strip() in DITHER_STYLES:
             cmd.append("--dither")
         async with self.ble_lock:
@@ -486,6 +486,7 @@ class X16GeminiServer:
                     story_res["title"],
                     panels,
                     panel_images,
+                    story_res.get("ending", ""),
                 )
                 out_path.write_bytes(strip_jpg)
                 job.img_path = out_path

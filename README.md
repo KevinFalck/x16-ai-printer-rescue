@@ -174,9 +174,9 @@ All 10 styles requested by the X16 UI are supported with custom thermal-printer 
 | `7` | Paper Cut (*Découpage papier*) | High-contrast silhouette | Mapped |
 | `8` | Post-it | Cute sticky-note frame + big note text + doodle + dashed lines (`story_card.py`) | Mapped |
 | `9` | Knowledge Cards (*Cartes de connaissance*) | Structured educational flashcard in crisp big French (`story_card.py`) | ✅ Live |
-| `10` / `12` | Storybook (*Livre d'images d'histoire*) | **3-panel comic/BD strip** with big speech bubbles, SFX starbursts & parallel drawings (`story_card.py`) | ✅ Live (`12`) |
+| `10` / `12` | Storybook (*Livre d'images d'histoire*) | **4-panel comic/BD strip** with narration boxes, 2-character speech bubbles, SFX starbursts & parallel drawings (`story_card.py`) | ✅ Live (`12`) |
 
-> **Tip:** Storybook mode (`netType=12`) generates 3 consistent comic-panel drawings in parallel (`~$0.09`–`0.10`, `~5 s` art + `~5 s` script) so every panel has its own illustration and huge readable speech bubble! Set `STORY_PANELS=1` in `.env` if you prefer a single illustration per story (`~$0.034`).
+> **Tip:** Storybook mode (`netType=12`) generates 4 consistent comic-panel drawings in parallel (`~$0.13`, `~4.7 s` art) with real 2-character dialogue, narration boxes, and a closing punchline! Set `STORY_PANELS=1` (or `2`–`6`) in `.env` to tune length & cost.
 > **Helping others:** If a style `3–8` sends a different `netType` on your firmware, check the Terminal log (`netType=X`) and open a quick issue or PR!
 
 ---

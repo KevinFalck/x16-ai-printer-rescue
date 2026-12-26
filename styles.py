@@ -142,6 +142,7 @@ def build_comic_panel_prompt(characters_en: str, scene_en: str, panel_index: int
         f"Action/scene: {scene}. "
         "Style: charming European kids' comic ink drawing, bold crisp black outlines on a pure solid white background, "
         "expressive faces and poses, very clean open white areas easy to color, zero gray wash, zero muddy shading. "
+        "Do NOT fill characters, animals, clothes, or water in solid black — keep all interiors pure white inside crisp outlines. "
         "STRICTLY NO text, NO words, NO letters, NO numbers, NO speech bubbles, NO sound effects, NO outer frame border."
     )
 
