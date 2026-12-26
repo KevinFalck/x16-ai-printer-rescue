@@ -5,12 +5,22 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 PY="$DIR/.venv/bin/python"
 [ -x "$PY" ] || PY="python3"
 
-# Load local .env safely if present (never prints secret values)
+# Load local .env safely without executing arbitrary shell syntax
 if [ -f "$DIR/.env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$DIR/.env"
-  set +a
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in
+      ''|'#'*) continue ;;
+    esac
+    if [[ "$line" == *=* ]]; then
+      key="${line%%=*}"
+      val="${line#*=}"
+      key="$(echo "$key" | xargs)"
+      val="${val#\"}" ; val="${val%\"}"
+      val="${val#\'}" ; val="${val%\'}"
+      export "$key=$val"
+    fi
+  done < "$DIR/.env"
 fi
 
 if [ -z "${MAC_IP:-}" ]; then
