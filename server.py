@@ -28,11 +28,13 @@ from gemini_client import GeminiClient, load_env_file
 from story_card import render_knowledge_card, render_postit_card, render_story_card
 from styles import (
     KNOWLEDGE_NET_TYPES,
+    PAPERCUT_NET_TYPES,
     POSTIT_NET_TYPES,
     STORY_NET_TYPES,
     build_comic_panel_prompt,
     build_image_prompt,
     optimize_for_thermal,
+    render_papercut_outline,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -554,6 +556,23 @@ class X16GeminiServer:
                     "netType": net_type,
                     "prompt": job.prompt,
                     "bytes": len(note_jpg),
+                    "elapsed_s": round(time.monotonic() - t0, 2),
+                })
+                if self.ble_auto_print and get_active_mode() == "gemini":
+                    asyncio.create_task(self._ble_print_file(out_path, net_type, job.prompt, preset.label_fr, raw_strip=True))
+            elif nt in PAPERCUT_NET_TYPES:
+                print(f"✂️  Découpage papier (netType={net_type}) : « {job.prompt} »...", flush=True)
+                raw_img, _mime, model_used = await asyncio.to_thread(self.gemini.generate_image, full_prompt)
+                cut_jpg = await asyncio.to_thread(render_papercut_outline, raw_img, 384, 94)
+                out_path.write_bytes(cut_jpg)
+                job.img_path = out_path
+                self._log({
+                    "service": "gemini_papercut",
+                    "queueId": job.queue_id,
+                    "netType": net_type,
+                    "model": model_used,
+                    "prompt": job.prompt,
+                    "bytes": len(cut_jpg),
                     "elapsed_s": round(time.monotonic() - t0, 2),
                 })
                 if self.ble_auto_print and get_active_mode() == "gemini":

@@ -171,7 +171,7 @@ All 10 styles requested by the X16 UI are supported with custom thermal-printer 
 | `4` | Anime (*Animé*) | Manga ink + comic dithering | Mapped |
 | `5` | Cartoon (*Dessin animé*) | Bold playful comic lines | Mapped |
 | `6` | Ink Painting (*Peinture à l'encre*) | Sumi-e brush + dithering | Mapped |
-| `7` | Paper Cut (*Découpage papier*) | High-contrast silhouette | Mapped |
+| `7` | Paper Cut (*Découpage papier*) | Clean coloring drawing + **automatic smooth dashed scissor-cut contour & scissors icon** (`render_papercut_outline`) | Mapped |
 | `8` | Post-it | Cute sticky-note frame + big note text + doodle + dashed lines (`story_card.py`) | Mapped |
 | `9` | Knowledge Cards (*Cartes de connaissance*) | Full encyclopedia sheet with big illustration, 3-stat ID grid, 4 rich facts, wow-fact & upside-down mini-quiz (`story_card.py`) | ✅ Live |
 | `10` / `12` | Storybook (*Livre d'images d'histoire*) | **4-panel comic/BD strip** with narration boxes, 2-character speech bubbles, SFX starbursts & parallel drawings (`story_card.py`) | ✅ Live (`12`) |
