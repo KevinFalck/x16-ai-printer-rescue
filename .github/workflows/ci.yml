@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile-check Python modules
+        run: python -m py_compile server.py gemini_client.py styles.py ble_printer.py dns_relay.py proxy_capture.py
+
+      - name: Validate shell scripts
+        run: |
+          bash -n run_server.sh switch_mode.sh setup.sh capture_official_tospeech.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning run_server.sh switch_mode.sh setup.sh capture_official_tospeech.sh
+          fi
+
+      - name: Ensure no accidental secrets committed
+        run: |
+          if [ -f .env ]; then
+            echo "::error::.env must never be committed!"
+            exit 1
+          fi

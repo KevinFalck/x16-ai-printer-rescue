@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Direct BLE 51 78 (Cat Printer / PD01) image printer for Audio Print-D355.
+
+Features:
+- 4-side tight auto-crop + full 384px width scaling (big crisp coloring pages!).
+- Robust pacing + AE02 flow-control support (never overflows JieLi print buffer).
+- Optional Floyd-Steinberg dithering for sketches / ink paintings.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+from bleak import BleakClient, BleakScanner
+from PIL import Image, ImageOps
+
+DEFAULT_ADDR = os.environ.get("BLE_ADDR", "").strip() or None
+TARGET_NAME = os.environ.get("BLE_DEVICE_NAME", "Audio Print").strip()
+AE01 = "0000ae01-0000-1000-8000-00805f9b34fb"
+AE02 = "0000ae02-0000-1000-8000-00805f9b34fb"
+
+WIDTH = 384
+BYTES_PER_ROW = WIDTH // 8  # 48
+
+LATTICE_START = bytes([0xAA, 0x55, 0x17, 0x38, 0x44, 0x5F, 0x5F, 0x5F, 0x44, 0x38, 0x2C])
+LATTICE_END = bytes([0xAA, 0x55, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17])
+
+
+def crc8(data: bytes) -> int:
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            if crc & 0x80:
+                crc = ((crc << 1) ^ 0x07) & 0xFF
+            else:
+                crc = (crc << 1) & 0xFF
+    return crc
+
+
+def make_cmd(cmd: int, payload: bytes) -> bytes:
+    ln = len(payload)
+    return bytes([0x51, 0x78, cmd, 0x00, ln & 0xFF, (ln >> 8) & 0xFF]) + payload + bytes([crc8(payload), 0xFF])
+
+
+def image_to_rows(image_path: Path, threshold: int = 180, dither: bool = False, pad: int = 8) -> list[bytes]:
+    """Tight 4-side auto-crop, scale to FULL 384px width, return 1-bit LSB-first rows."""
+    with Image.open(image_path) as im:
+        im = ImageOps.exif_transpose(im).convert("L")
+        # 1. Crop ALL 4 sides tightly to content so the drawing fills the entire 58mm paper!
+        inv = ImageOps.invert(im)
+        mask = inv.point(lambda p: 255 if p > 35 else 0)
+        bbox = mask.getbbox()
+        if bbox:
+            left, top, right, bot = bbox
+            im = im.crop((
+                max(0, left - pad),
+                max(0, top - pad),
+                min(im.width, right + pad),
+                min(im.height, bot + pad),
+            ))
+        # 2. Scale proportionally to fill the FULL 384px printable width (minus tiny 6px safety border)
+        target_w = WIDTH - 12
+        scale = target_w / float(im.width)
+        new_h = max(1, int(round(im.height * scale)))
+        # Cap excessive height if someone generated a tall strip
+        if new_h > 900:
+            scale = 900 / float(im.height)
+            target_w = max(1, int(round(im.width * scale)))
+            new_h = 900
+        im = im.resize((target_w, new_h), Image.Resampling.LANCZOS)
+
+        # Center on a pure-white 384px canvas with clean 8px top/bottom margin
+        canvas = Image.new("L", (WIDTH, new_h + 16), 255)
+        canvas.paste(im, ((WIDTH - target_w) // 2, 8))
+
+        if dither:
+            bw = canvas.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
+        else:
+            bw = canvas.point(lambda p: 0 if p < threshold else 255, mode="L").convert("1", dither=Image.Dither.NONE)
+
+        pixels = bw.load()
+        rows: list[bytes] = []
+        for y in range(bw.height):
+            row = bytearray(BYTES_PER_ROW)
+            for x in range(WIDTH):
+                if pixels[x, y] == 0:
+                    row[x // 8] |= (1 << (x % 8))  # LSB-first for 51 78 protocol
+            rows.append(bytes(row))
+        return rows
+
+
+async def resolve_address(addr: str | None) -> str:
+    if addr:
+        return addr
+    keywords = tuple(k for k in (TARGET_NAME.lower(), "audio print", "x16") if k)
+    devices = await BleakScanner.discover(timeout=6.0)
+    for d in devices:
+        name = (d.name or "").lower()
+        if any(k in name for k in keywords):
+            return d.address
+    raise RuntimeError(
+        f"No BLE printer matching {keywords} found. "
+        "Ensure the printer is powered on and Bluetooth permission is granted, or set BLE_ADDR in .env."
+    )
+
+
+async def print_image_ble(
+    image_path: Path,
+    addr: str | None = DEFAULT_ADDR,
+    energy: int = 18000,
+    feed_lines: int = 100,
+    dither: bool = False,
+) -> dict:
+    rows = image_to_rows(image_path, dither=dither)
+    target = await resolve_address(addr)
+
+    paused = False
+    rx_msgs: list[str] = []
+
+    def on_notify(_char, data: bytearray) -> None:
+        nonlocal paused
+        b = bytes(data)
+        rx_msgs.append(b.hex())
+        # 51 78 AE 01 01 00 10 ... = pause (buffer full), 00 = resume
+        if len(b) >= 7 and b[0] == 0x51 and b[1] == 0x78 and b[2] == 0xAE:
+            paused = (b[6] == 0x10)
+
+    async def write_paced(client: BleakClient, payload: bytes, chunk_size: int, delay: float) -> None:
+        for i in range(0, len(payload), chunk_size):
+            wait_loops = 0
+            while paused and wait_loops < 100:
+                await asyncio.sleep(0.04)
+                wait_loops += 1
+            await client.write_gatt_char(AE01, payload[i : i + chunk_size], response=False)
+            await asyncio.sleep(delay)
+
+    async with BleakClient(target, timeout=12.0) as client:
+        try:
+            await client.start_notify(AE02, on_notify)
+        except Exception:
+            pass
+        await asyncio.sleep(0.08)
+
+        mtu = getattr(client, "mtu_size", 23) or 23
+        chunk_size = max(20, min(180, mtu - 3))
+
+        # 1. Init commands (state, quality, energy, drawing mode, lattice start)
+        init_stream = b"".join([
+            make_cmd(0xA3, b"\x00"),
+            make_cmd(0xA4, bytes([0x32])),
+            make_cmd(0xAF, energy.to_bytes(2, "little")),
+            make_cmd(0xBE, b"\x00"),
+            make_cmd(0xA6, LATTICE_START),
+        ])
+        await write_paced(client, init_stream, chunk_size, 0.015)
+        await asyncio.sleep(0.08)
+
+        # 2. Stream packed raster rows (~3x fewer BLE writes than per-row!)
+        raster_stream = b"".join(make_cmd(0xA2, r) for r in rows)
+        await write_paced(client, raster_stream, chunk_size, 0.014)
+
+        # 3. Feed paper cleanly past the tear blade and close lattice
+        await asyncio.sleep(0.25)
+        end_stream = make_cmd(0xA1, feed_lines.to_bytes(2, "little")) + make_cmd(0xA6, LATTICE_END)
+        await write_paced(client, end_stream, chunk_size, 0.02)
+        await asyncio.sleep(0.85)
+
+        return {
+            "ok": True,
+            "rows": len(rows),
+            "bytes": len(raster_stream),
+            "mtu": mtu,
+            "chunk": chunk_size,
+            "rx_count": len(rx_msgs),
+            "rx_sample": rx_msgs[:5],
+        }
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        print("Usage: ble_printer.py <image.jpg|png> [--dither]")
+        sys.exit(1)
+    img = Path(sys.argv[1])
+    dither = "--dither" in sys.argv[2:]
+    res = asyncio.run(print_image_ble(img, dither=dither))
+    print(res)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,25 @@
+name: Printer Compatibility / Bug Report
+description: Report a bug or share your X16 firmware/netType style mapping
+labels: [bug]
+body:
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware / Model
+      placeholder: e.g. AC7911BB_X16_EN_1V1|V3.0, Audio Print-XXXX
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Host OS & Python version
+      placeholder: e.g. macOS 15, Python 3.12
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened (and netType observed if relevant)?
+      description: Please strip your GEMINI_API_KEY and personal authId/MAC before posting.
+    validations:
+      required: true
