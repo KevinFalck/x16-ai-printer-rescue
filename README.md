@@ -24,14 +24,14 @@ On **December 25–26, 2026**, many kids unwrapped **Shenzhen X16 AI voice therm
 
 Live network diagnostics revealed the root cause was **not** the Wi-Fi, router, or printer hardware — it was an outage on FrogToSea's cloud backend:
 
-| Official FrogToSea Service | Endpoint | Observed Status (Dec 26, 2026) |
-|---|---|---|
-| `textToPic` | `http://36.248.221.200:6712` | ❌ `Connection refused` |
-| `styleFilter` | `http://36.248.221.200:6000` | ❌ `Connection refused` |
-| `rtosWebSocket` | `ws://36.248.221.203:9000` | ❌ `Connection refused` |
-| `AiComment` (`/getTime?`, `/toSpeech?`) | `http://3.144.26.214:6059` | ❌ Hangs `>15s` (0 bytes returned) |
-| `ai_audio` (`/uploadImage?`, ASR) | `http://3.144.26.214:8510` | ⚠️ Online, but mis-transcribed short French prompts into Chinese |
-| `ctrl` / `ota` / `xwch_app` | `:9246` / `:4040` / `:7425` | ✅ Online (plain HTTP, no TLS) |
+| Official FrogToSea Service | Endpoint | Dec 26, 2026 | Dec 27, 2026 |
+|---|---|---|---|
+| `textToPic` | `http://36.248.221.200:6712` | ❌ `Connection refused` | ✅ Online (`TornadoServer/4.0`) |
+| `styleFilter` | `http://36.248.221.200:6000` | ❌ `Connection refused` | ✅ Online (`TornadoServer/4.0`) |
+| `rtosWebSocket` | `ws://36.248.221.203:9000` | ❌ `Connection refused` | ❌ `Connection refused` |
+| `AiComment` (`/getTime?`, `/toSpeech?`) | `http://3.144.26.214:6059` | ❌ Hung `>15s` (0 bytes) | ✅ Online (`TornadoServer/6.5.10`, recovered ~02:04 CET) |
+| `ai_audio` (`/uploadImage?`, ASR) | `http://3.144.26.214:8510` | ⚠️ Online (FR→ZH bugs) | ⚠️ Online |
+| `ctrl` / `ota` / `xwch_app` | `:9246` / `:4040` / `:7425` | ✅ Online (plain HTTP) | ✅ Online (plain HTTP) |
 
 Because **100% of the printer's cloud API is plain HTTP** and dynamically routed by `getCtrlInfo`, **this tiny local server brings the physical voice button back to life** — with better speech recognition for kids, cleaner coloring-page artwork, full-width printing, and a **1-command switch** back to official servers anytime.
 
@@ -203,12 +203,17 @@ Measured on real prompts using official Google AI Studio pricing (100% configura
 2. **Service discovery:** `POST http://x16.frogtosea.com:9246/ctrl?act=getCtrlInfo&user_id=qinqi&productType=common`
    - Returns JSON mapping every microservice key (`AiComment`, `ai_audio`, `textToPic`, `styleFilter`, `rtosWebSocket`, etc.) to `http://ip:port` or `ws://ip:port`.
 3. **Device auth:** `POST http://xwch_app.frogtosea.com:7425/abc456` (`act=465632&user_id=qinqi&devId=...&devType=QIN01`)
-4. **Time sync:** `POST <AiComment>/getTime?` *(official server hangs)*
+4. **Time sync:** `POST <AiComment>/getTime?`
+   - Official response (captured Dec 27, 2026):
+     `{"status": "success", "ip": "<client_ip>", "timezone": "Europe/Paris", "localTime": "YYYY-MM-DD HH:MM:SS", "timestamp": 1798333474}`
 5. **Voice upload:** `POST <ai_audio>/uploadImage?` (multipart `voice.mp3`, `16 kHz mono 32 kbps`, header `languageId: 3` = French)
    - *Firmware quirk:* bare `\r` (without `\n`) before `Content-Length:` and `Connection:` headers — handled gracefully by `server.py`.
 6. **ASR polling:** `POST <ai_audio>/aiModel?act=get_senseVoice_asr&...&queueId=<id>` → returns `code: 4` and `data: [{"text": "...", "language": 2}]`.
 7. **Drawing request:** `POST <AiComment>/toSpeech?...&userTxt=<words|separated|by|pipes>&queueId=<id>&netType=<style>&mode=2`
-   - `code: 1` (`numberOfQueue: 1`) triggers a real `~350 ms` polling wait.
+   - **Queued (`code: 1`):**
+     `{"result": "ok", "numberOfQueue": 1, "queueTime": 0, "queueId": "<id>", "typeId": 3, "data": [], "audioData": [], "isPrint": 0, "isPlay": 0, "code": 1}`
+   - **Completed (`code: 4`, captured Dec 27, 2026):**
+     `{"result": "ok", "numberOfQueue": 0, "queueTime": 0, "queueId": "<id>", "typeId": 3, "data": [{"aiPicUrl": "http://.../image.jpg"}], "audioData": [], "isPrint": 0, "isPlay": 0, "code": 4}`
 
 ### Bluetooth LE (`51 78` / Cat Printer / PD01)
 - Advertised UUID: `0000af30-0000-1000-8000-00805f9b34fb`
