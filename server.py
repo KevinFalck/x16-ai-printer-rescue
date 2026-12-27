@@ -84,18 +84,22 @@ def build_http_response(
     body: bytes,
     status: str = "200 OK",
     content_type: str = "application/json; charset=UTF-8",
+    extra_headers: list[str] | None = None,
+    head_only: bool = False,
 ) -> bytes:
     date_str = dt.datetime.now(dt.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
     headers = [
         f"HTTP/1.1 {status}",
-        "Server: TornadoServer/4.0",
+        "Server: TornadoServer/6.5.10",
         f"Content-Type: {content_type}",
         f"Date: {date_str}",
         f"Content-Length: {len(body)}",
-        "",
-        "",
     ]
-    return "\r\n".join(headers).encode("ascii") + body
+    if extra_headers:
+        headers.extend(extra_headers)
+    headers.extend(["", ""])
+    head = "\r\n".join(headers).encode("ascii")
+    return head if head_only else head + body
 
 
 def parse_http_request_head(raw_head: bytes) -> tuple[str, str, dict[str, str], str]:
@@ -241,10 +245,12 @@ class X16GeminiServer:
         self.ble_auto_print = ble_auto_print
         self.asr_jobs: dict[str, AsrJob] = {}
         self.img_jobs: dict[str, ImageJob] = {}
-        self.recent_triggers: dict[tuple[str, str], float] = {}
+        self.recent_triggers: dict[tuple[str, str], tuple[float, Path]] = {}
         self.ble_lock = asyncio.Lock()
         self.poll_counts: dict[str, int] = {}
         self.last_mp3_url: str = ""
+        env_vals = load_env_file(BASE_DIR / ".env")
+        self.is_print_flag = int(os.environ.get("X16_IS_PRINT") or env_vals.get("X16_IS_PRINT") or "0")
         self.media_dir.mkdir(parents=True, exist_ok=True)
         self.log_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -367,7 +373,7 @@ class X16GeminiServer:
                     pass
         self._log({"service": service, "action": "passthrough_ok", "upstream": f"{up_host}:{up_port}", "s2c_bytes": s2c_bytes})
 
-    async def _serve_media(self, target: str, writer: asyncio.StreamWriter) -> bool:
+    async def _serve_media(self, target: str, writer: asyncio.StreamWriter, method: str = "GET") -> bool:
         path = urllib.parse.urlparse(target).path
         if not path.startswith("/files/"):
             return False
@@ -383,8 +389,19 @@ class X16GeminiServer:
                 "audio/mpeg" if filename.endswith(".mp3") else "application/octet-stream"
             )
         )
-        await self._send_and_close(writer, build_http_response(raw, content_type=ctype))
-        self._log({"service": "media", "action": "served", "file": filename, "bytes": len(raw)})
+        head_only = method.upper() == "HEAD"
+        await self._send_and_close(
+            writer,
+            build_http_response(
+                raw,
+                content_type=ctype,
+                extra_headers=["Cache-Control: no-cache", "Accept-Ranges: bytes"],
+                head_only=head_only,
+            ),
+        )
+        if not head_only and filename.endswith((".jpg", ".jpeg", ".png")):
+            print(f"📺 Image téléchargée par l'imprimante (Wi-Fi) : {filename} ({len(raw)} o)", flush=True)
+        self._log({"service": "media", "action": "served", "method": method, "file": filename, "bytes": len(raw)})
         return True
 
     async def handle_ctrl(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -452,12 +469,12 @@ class X16GeminiServer:
         t0 = time.monotonic()
         dedup_key = (job.prompt.strip().lower(), str(net_type).strip())
         now = time.monotonic()
-        last_ts = self.recent_triggers.get(dedup_key, 0.0)
-        if now - last_ts < 15.0:
-            self._log({"service": "gemini_img", "action": "dedup_skip", "queueId": job.queue_id, "prompt": job.prompt, "netType": net_type})
+        prev = self.recent_triggers.get(dedup_key)
+        if prev and (now - prev[0] < 15.0) and prev[1].exists():
+            job.img_path = prev[1]
+            self._log({"service": "gemini_img", "action": "dedup_reuse", "queueId": job.queue_id, "file": prev[1].name, "prompt": job.prompt, "netType": net_type})
             job.done.set()
             return
-        self.recent_triggers[dedup_key] = now
 
         try:
             full_prompt, preset = build_image_prompt(job.prompt, net_type)
@@ -497,6 +514,7 @@ class X16GeminiServer:
                 )
                 out_path.write_bytes(strip_jpg)
                 job.img_path = out_path
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
                 record_usage("story", used_models, job.prompt, net_type, text_calls=2)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -536,6 +554,7 @@ class X16GeminiServer:
                 )
                 out_path.write_bytes(card_jpg)
                 job.img_path = out_path
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
                 record_usage("knowledge", k_models, job.prompt, net_type, text_calls=2)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -562,6 +581,7 @@ class X16GeminiServer:
                 note_jpg = await asyncio.to_thread(render_postit_card, job.prompt, cover_bytes)
                 out_path.write_bytes(note_jpg)
                 job.img_path = out_path
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
                 record_usage("postit", p_models, job.prompt, net_type, text_calls=1)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -580,6 +600,7 @@ class X16GeminiServer:
                 cut_jpg = await asyncio.to_thread(render_papercut_outline, raw_img, 384, 94)
                 out_path.write_bytes(cut_jpg)
                 job.img_path = out_path
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
                 record_usage("papercut", [model_used], job.prompt, net_type, text_calls=1)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -599,6 +620,7 @@ class X16GeminiServer:
                 thermal_jpg = await asyncio.to_thread(optimize_for_thermal, raw_img, 384, 92)
                 out_path.write_bytes(thermal_jpg)
                 job.img_path = out_path
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
                 record_usage("drawing", [model_used], job.prompt, net_type, text_calls=1)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -621,8 +643,8 @@ class X16GeminiServer:
             job.done.set()
 
     async def handle_ai_audio(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        _m, target, headers, body, _raw = await read_full_http_request(reader)
-        if await self._serve_media(target, writer):
+        method, target, headers, body, _raw = await read_full_http_request(reader)
+        if await self._serve_media(target, writer, method):
             return
 
         parsed = urllib.parse.urlparse(target)
@@ -684,8 +706,8 @@ class X16GeminiServer:
         self._log({"service": "ai_audio", "action": "other", "target": target})
 
     async def handle_aicomment(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        _m, target, _headers, _body, _raw = await read_full_http_request(reader)
-        if await self._serve_media(target, writer):
+        method, target, _headers, _body, _raw = await read_full_http_request(reader)
+        if await self._serve_media(target, writer, method):
             return
 
         parsed = urllib.parse.urlparse(target)
@@ -695,12 +717,13 @@ class X16GeminiServer:
             now = dt.datetime.now()
             epoch = int(now.timestamp())
             formatted = now.strftime("%Y-%m-%d %H:%M:%S")
+            # Exact official FrogToSea /getTime? schema (captured Dec 27, 2026)
             resp = json.dumps({
-                "result": "ok",
-                "code": 200,
-                "time": formatted,
+                "status": "success",
+                "ip": self.mac_ip,
+                "timezone": "Europe/Paris",
+                "localTime": formatted,
                 "timestamp": epoch,
-                "data": {"time": formatted, "timestamp": epoch},
             }).encode("utf-8")
             await self._send_and_close(writer, build_http_response(resp))
             self._log({"service": "AiComment", "action": "getTime"})
@@ -731,28 +754,62 @@ class X16GeminiServer:
                 self.img_jobs[new_qid] = job
                 asyncio.create_task(self._run_image_job(job, net_type))
 
-            # Return cleanly immediately so printer stops polling quickly while BLE prints the real drawing!
-            if not qid:
-                resp_obj = {
+            # Exact official FrogToSea /toSpeech? schema (captured Dec 27, 2026):
+            # Poll 0 -> queued (code=1); Poll 1+ -> wait briefly then return code=4 + data=[{"aiPicUrl": ...}]!
+            def queued_payload(queue_id: str) -> dict:
+                return {
                     "result": "ok",
-                    "code": 1,
                     "numberOfQueue": 1,
-                    "queueTime": 1,
-                    "queueId": job.queue_id,
-                }
-            else:
-                img_url = f"http://{self.mac_ip}:16059/files/{job.queue_id}.jpg"
-                resp_obj = {
-                    "result": "ok",
-                    "code": 4,
-                    "numberOfQueue": 0,
                     "queueTime": 0,
-                    "queueId": job.queue_id,
-                    "url": img_url,
-                    "data": [{"url": img_url, "text": job.prompt}],
+                    "queueId": queue_id,
+                    "typeId": 3,
+                    "data": [],
+                    "audioData": [],
+                    "isPrint": 0,
+                    "isPlay": 0,
+                    "code": 1,
                 }
+
+            if not qid:
+                resp_obj = queued_payload(job.queue_id)
+            else:
+                try:
+                    await asyncio.wait_for(job.done.wait(), timeout=3.5)
+                except asyncio.TimeoutError:
+                    resp_obj = queued_payload(job.queue_id)
+                    self._log({"service": "AiComment", "action": "toSpeech_pending", "queueId": job.queue_id})
+                else:
+                    if job.img_path and job.img_path.exists():
+                        img_url = f"http://{self.mac_ip}:16059/files/{job.img_path.name}"
+                        resp_obj = {
+                            "result": "ok",
+                            "numberOfQueue": 0,
+                            "queueTime": 0,
+                            "queueId": job.queue_id,
+                            "typeId": 3,
+                            "data": [{"aiPicUrl": img_url}],
+                            "audioData": [],
+                            "isPrint": self.is_print_flag,
+                            "isPlay": 0,
+                            "code": 4,
+                        }
+                        self._log({"service": "AiComment", "action": "toSpeech_done", "queueId": job.queue_id, "aiPicUrl": img_url})
+                    else:
+                        resp_obj = {
+                            "result": "ok",
+                            "numberOfQueue": 0,
+                            "queueTime": 0,
+                            "queueId": job.queue_id,
+                            "typeId": 3,
+                            "data": [],
+                            "audioData": [],
+                            "isPrint": 0,
+                            "isPlay": 0,
+                            "code": 4,
+                        }
+                        self._log({"service": "AiComment", "action": "toSpeech_empty", "queueId": job.queue_id, "error": job.error})
             resp = json.dumps(resp_obj).encode("utf-8")
-            await self._send_and_close(writer, build_http_response(resp, content_type="text/html; charset=UTF-8"))
+            await self._send_and_close(writer, build_http_response(resp, content_type="application/json; charset=UTF-8"))
             return
 
         await self._send_and_close(writer, build_http_response(b'{"result":"ok"}'))
@@ -760,8 +817,8 @@ class X16GeminiServer:
 
     def make_catchall(self, service: str, lport: int):
         async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-            _m, target, _h, body, _raw = await read_full_http_request(reader)
-            if await self._serve_media(target, writer):
+            method, target, _h, body, _raw = await read_full_http_request(reader)
+            if await self._serve_media(target, writer, method):
                 return
             self._log({
                 "service": service,
@@ -776,13 +833,16 @@ class X16GeminiServer:
 
 
 async def run_server(args: argparse.Namespace) -> None:
+    env_vals = load_env_file(BASE_DIR / ".env")
+    ble_env_raw = (os.environ.get("BLE_AUTO_PRINT") or env_vals.get("BLE_AUTO_PRINT") or "true").strip().lower()
+    ble_enabled = (not args.no_ble) and (ble_env_raw not in ("0", "false", "no", "off"))
     gemini = GeminiClient(BASE_DIR / ".env")
     srv = X16GeminiServer(
         args.mac_ip,
         Path(args.media_dir),
         Path(args.log_file),
         gemini,
-        ble_auto_print=not args.no_ble,
+        ble_auto_print=ble_enabled,
     )
 
     servers = [

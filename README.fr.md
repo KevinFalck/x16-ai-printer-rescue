@@ -89,6 +89,7 @@ launchctl bootout "gui/$(id -u)/com.x16.frogtosea-monitor" && rm -f ~/Library/La
 ## Nouveautés : Mini BD, Cartes & Marge de découpe
 - **Mode Histoire (`netType=12` / `10`) → vraie Mini BD 4 cases :** aventure complète en 4 actes avec cartouches narratifs, **dialogues à 2 personnages** en grosses bulles (`20–22 px` gras), onomatopées (`AHOY !`, `PLOP !`, `YOUPI !`), morale finale et 4 dessins générés en parallèle (`STORY_PANELS=4` par défaut, réglable `1` à `6` dans `.env`).
 - **Impression BLE ultra-fiable (`ble_printer.py`) :** écritures alignées sur des trames `0xA2` complètes (`2 × 56 = 112` octets, aucune ligne coupée entre deux paquets), rythme adapté à la densité noire et micro-pause toutes les `100` lignes.
+- **Vrai schéma officiel `aiPicUrl` (27 déc. 2026) :** `server.py` renvoie exactement le JSON officiel `/getTime?` et `/toSpeech?` (`aiPicUrl`, `typeId: 3`, `audioData: []`, `isPrint: 0`, `isPlay: 0`, `code: 4`) pour afficher le vrai dessin Gemini sur l'écran de l'imprimante (fini *« Échec de la génération »* !). Réglage optionnel `BLE_AUTO_PRINT=false` dans `.env` pour tester l'impression Wi-Fi native sans Bluetooth, et `./switch_mode.sh official` à tout moment pour revenir sur FrogToSea.
 - **Confort & fiabilité :**
   - **Reformulation visuelle automatique** si un modèle d'image renvoie une réponse vide sur un nom propre/marque (`gemini_client.py`).
   - **Rechargement à chaud** : toute modification d'un `.py` ou `.env` est vérifiée puis rechargée automatiquement sans couper `dns_relay.py` ni redemander `sudo`.

@@ -52,7 +52,7 @@ flowchart LR
     B -->|"8. Paper prints automatically"| P
 ```
 
-> **Note on the printer's screen:** While the official `/toSpeech` JSON success schema remains unknown until FrogToSea's `AiComment` server recovers, the printer screen will briefly show *"Generation Failed"* — **right as the full-width Gemini drawing rolls cleanly out of the paper slot via Bluetooth LE!** Once official servers recover, run `./capture_official_tospeech.sh` to capture the real response schema and update `handle_aicomment()`.
+> **Native screen preview (`aiPicUrl`):** Since Dec 27, 2026, `server.py` returns the exact official FrogToSea `/getTime?` and `/toSpeech?` JSON schemas (`data: [{"aiPicUrl": "http://<host>:16059/files/<id>.jpg"}]`, `typeId: 3`, `audioData: []`, `isPrint: 0`, `isPlay: 0`, `code: 4`) so the printer displays the real Gemini drawing cleanly on its screen instead of *"Generation Failed"*! Set `BLE_AUTO_PRINT=false` in `.env` if you want to print purely via the printer's Wi-Fi download. Use `./switch_mode.sh official` anytime to switch straight back to FrogToSea!
 
 ---
 
