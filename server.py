@@ -28,6 +28,7 @@ from pathlib import Path
 
 from gemini_client import GeminiClient, load_env_file
 from story_card import render_knowledge_card, render_postit_card, render_story_card
+from tts_helper import get_tts_voice, is_tts_enabled, synthesize_segments
 from usage_stats import format_summary_line, record_usage
 from styles import (
     KNOWLEDGE_NET_TYPES,
@@ -225,6 +226,7 @@ class ImageJob:
     prompt: str
     style_label: str
     img_path: Path | None = None
+    audio_files: list[str] = field(default_factory=list)
     error: str | None = None
     done: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -245,12 +247,14 @@ class X16GeminiServer:
         self.ble_auto_print = ble_auto_print
         self.asr_jobs: dict[str, AsrJob] = {}
         self.img_jobs: dict[str, ImageJob] = {}
-        self.recent_triggers: dict[tuple[str, str], tuple[float, Path]] = {}
+        self.recent_triggers: dict[tuple[str, str], tuple[float, Path, list[str]]] = {}
         self.ble_lock = asyncio.Lock()
         self.poll_counts: dict[str, int] = {}
         self.last_mp3_url: str = ""
         env_vals = load_env_file(BASE_DIR / ".env")
         self.is_print_flag = int(os.environ.get("X16_IS_PRINT") or env_vals.get("X16_IS_PRINT") or "0")
+        self.tts_enabled = is_tts_enabled(env_vals)
+        self.tts_voice = get_tts_voice(env_vals)
         self.media_dir.mkdir(parents=True, exist_ok=True)
         self.log_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -399,8 +403,11 @@ class X16GeminiServer:
                 head_only=head_only,
             ),
         )
-        if not head_only and filename.endswith((".jpg", ".jpeg", ".png")):
-            print(f"📺 Image téléchargée par l'imprimante (Wi-Fi) : {filename} ({len(raw)} o)", flush=True)
+        if not head_only:
+            if filename.endswith((".jpg", ".jpeg", ".png")):
+                print(f"📺 Image téléchargée par l'imprimante (Wi-Fi) : {filename} ({len(raw)} o)", flush=True)
+            elif filename.endswith(".mp3"):
+                print(f"🔊 Audio français téléchargé par l'imprimante : {filename} ({len(raw)} o)", flush=True)
         self._log({"service": "media", "action": "served", "method": method, "file": filename, "bytes": len(raw)})
         return True
 
@@ -472,9 +479,23 @@ class X16GeminiServer:
         prev = self.recent_triggers.get(dedup_key)
         if prev and (now - prev[0] < 15.0) and prev[1].exists():
             job.img_path = prev[1]
+            job.audio_files = list(prev[2])
             self._log({"service": "gemini_img", "action": "dedup_reuse", "queueId": job.queue_id, "file": prev[1].name, "prompt": job.prompt, "netType": net_type})
             job.done.set()
             return
+
+        async def _build_audio(segments: list[str]) -> list[str]:
+            if not self.tts_enabled:
+                return []
+            try:
+                files = await synthesize_segments(segments, self.media_dir, job.queue_id, voice=self.tts_voice)
+                if files:
+                    job.audio_files = files
+                    self._log({"service": "tts_fr", "queueId": job.queue_id, "voice": self.tts_voice, "files": files})
+                return files
+            except Exception as exc:
+                self._log({"service": "tts_fr", "queueId": job.queue_id, "error": str(exc)})
+                return []
 
         try:
             full_prompt, preset = build_image_prompt(job.prompt, net_type)
@@ -491,6 +512,11 @@ class X16GeminiServer:
                     build_comic_panel_prompt(chars_en, p.get("scene_en") or job.prompt, i + 1)
                     for i, p in enumerate(panels)
                 ]
+                story_segs = [
+                    f"Voici ta nouvelle bande dessinée : {story_res['title']} !",
+                    story_res.get("ending") or "Amuse-toi bien à lire les bulles et à colorier !",
+                ]
+                audio_task = asyncio.create_task(_build_audio(story_segs))
                 img_results = await asyncio.gather(
                     *(asyncio.to_thread(self.gemini.generate_image, pp) for pp in panel_prompts),
                     return_exceptions=True,
@@ -512,9 +538,10 @@ class X16GeminiServer:
                     panel_images,
                     story_res.get("ending", ""),
                 )
+                await audio_task
                 out_path.write_bytes(strip_jpg)
                 job.img_path = out_path
-                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path, list(job.audio_files))
                 record_usage("story", used_models, job.prompt, net_type, text_calls=2)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -552,9 +579,14 @@ class X16GeminiServer:
                     card_res.get("wow_fact", ""),
                     card_res.get("quiz", {}),
                 )
+                k_segs = [
+                    f"Voici ta fiche découverte sur {card_res['title']} !",
+                    (f"Fait incroyable : {card_res['wow_fact']}" if card_res.get("wow_fact") else card_res.get("takeaway", "")),
+                ]
+                await _build_audio(k_segs)
                 out_path.write_bytes(card_jpg)
                 job.img_path = out_path
-                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path, list(job.audio_files))
                 record_usage("knowledge", k_models, job.prompt, net_type, text_calls=2)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -579,9 +611,10 @@ class X16GeminiServer:
                 except Exception:
                     pass
                 note_jpg = await asyncio.to_thread(render_postit_card, job.prompt, cover_bytes)
+                await _build_audio([f"Et voilà ton pense-bête : {job.prompt} !"])
                 out_path.write_bytes(note_jpg)
                 job.img_path = out_path
-                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path, list(job.audio_files))
                 record_usage("postit", p_models, job.prompt, net_type, text_calls=1)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -596,11 +629,20 @@ class X16GeminiServer:
                     asyncio.create_task(self._ble_print_file(out_path, net_type, job.prompt, preset.label_fr, raw_strip=True))
             elif nt in PAPERCUT_NET_TYPES:
                 print(f"✂️  Découpage papier (netType={net_type}) : « {job.prompt} »...", flush=True)
-                raw_img, _mime, model_used = await asyncio.to_thread(self.gemini.generate_image, full_prompt)
+                async def _narrate_and_synth() -> list[str]:
+                    if not self.tts_enabled:
+                        return []
+                    segs = await asyncio.to_thread(self.gemini.generate_narration, job.prompt, preset.label_fr, "3")
+                    return await _build_audio(segs)
+
+                (raw_img, _mime, model_used), _aud = await asyncio.gather(
+                    asyncio.to_thread(self.gemini.generate_image, full_prompt),
+                    _narrate_and_synth(),
+                )
                 cut_jpg = await asyncio.to_thread(render_papercut_outline, raw_img, 384, 94)
                 out_path.write_bytes(cut_jpg)
                 job.img_path = out_path
-                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path, list(job.audio_files))
                 record_usage("papercut", [model_used], job.prompt, net_type, text_calls=1)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -616,11 +658,20 @@ class X16GeminiServer:
                     asyncio.create_task(self._ble_print_file(out_path, net_type, job.prompt, preset.label_fr, raw_strip=True))
             else:
                 print(f"🎨 Génération Gemini ({preset.label_fr}, netType={net_type}) : « {job.prompt} »...", flush=True)
-                raw_img, _mime, model_used = await asyncio.to_thread(self.gemini.generate_image, full_prompt)
+                async def _narrate_and_synth_draw() -> list[str]:
+                    if not self.tts_enabled:
+                        return []
+                    segs = await asyncio.to_thread(self.gemini.generate_narration, job.prompt, preset.label_fr, "3")
+                    return await _build_audio(segs)
+
+                (raw_img, _mime, model_used), _aud = await asyncio.gather(
+                    asyncio.to_thread(self.gemini.generate_image, full_prompt),
+                    _narrate_and_synth_draw(),
+                )
                 thermal_jpg = await asyncio.to_thread(optimize_for_thermal, raw_img, 384, 92)
                 out_path.write_bytes(thermal_jpg)
                 job.img_path = out_path
-                self.recent_triggers[dedup_key] = (time.monotonic(), out_path)
+                self.recent_triggers[dedup_key] = (time.monotonic(), out_path, list(job.audio_files))
                 record_usage("drawing", [model_used], job.prompt, net_type, text_calls=1)
                 print(format_summary_line(), flush=True)
                 self._log({
@@ -755,32 +806,39 @@ class X16GeminiServer:
                 asyncio.create_task(self._run_image_job(job, net_type))
 
             # Exact official FrogToSea /toSpeech? schema (captured Dec 27, 2026):
-            # Poll 0 -> queued (code=1); Poll 1+ -> wait briefly then return code=4 + data=[{"aiPicUrl": ...}]!
-            def queued_payload(queue_id: str) -> dict:
+            # Poll 0 -> queued (code=1); Poll 1+ -> stream audioData early & finish with code=4 + aiPicUrl + isPlay=1!
+            def build_audio_data(files: list[str]) -> list[dict[str, str | int]]:
+                return [
+                    {"audioUrl": f"http://{self.mac_ip}:16059/files/{fname}", "textnum": idx}
+                    for idx, fname in enumerate(files, 1)
+                ]
+
+            def queued_payload(queue_id: str, files: list[str] | None = None) -> dict:
                 return {
                     "result": "ok",
                     "numberOfQueue": 1,
-                    "queueTime": 0,
+                    "queueTime": 1 if files else 0,
                     "queueId": queue_id,
-                    "typeId": 3,
+                    "typeId": 0 if files else 3,
                     "data": [],
-                    "audioData": [],
+                    "audioData": build_audio_data(files or []),
                     "isPrint": 0,
                     "isPlay": 0,
                     "code": 1,
                 }
 
             if not qid:
-                resp_obj = queued_payload(job.queue_id)
+                resp_obj = queued_payload(job.queue_id, job.audio_files)
             else:
                 try:
                     await asyncio.wait_for(job.done.wait(), timeout=3.5)
                 except asyncio.TimeoutError:
-                    resp_obj = queued_payload(job.queue_id)
-                    self._log({"service": "AiComment", "action": "toSpeech_pending", "queueId": job.queue_id})
+                    resp_obj = queued_payload(job.queue_id, job.audio_files)
+                    self._log({"service": "AiComment", "action": "toSpeech_pending", "queueId": job.queue_id, "audio_count": len(job.audio_files)})
                 else:
                     if job.img_path and job.img_path.exists():
                         img_url = f"http://{self.mac_ip}:16059/files/{job.img_path.name}"
+                        audio_list = build_audio_data(job.audio_files)
                         resp_obj = {
                             "result": "ok",
                             "numberOfQueue": 0,
@@ -788,12 +846,12 @@ class X16GeminiServer:
                             "queueId": job.queue_id,
                             "typeId": 3,
                             "data": [{"aiPicUrl": img_url}],
-                            "audioData": [],
+                            "audioData": audio_list,
                             "isPrint": self.is_print_flag,
-                            "isPlay": 0,
+                            "isPlay": 1 if audio_list else 0,
                             "code": 4,
                         }
-                        self._log({"service": "AiComment", "action": "toSpeech_done", "queueId": job.queue_id, "aiPicUrl": img_url})
+                        self._log({"service": "AiComment", "action": "toSpeech_done", "queueId": job.queue_id, "aiPicUrl": img_url, "audio_count": len(audio_list)})
                     else:
                         resp_obj = {
                             "result": "ok",
@@ -866,7 +924,7 @@ async def run_server(args: argparse.Namespace) -> None:
 
     watched_files = [
         BASE_DIR / name
-        for name in ("server.py", "gemini_client.py", "styles.py", "story_card.py", "usage_stats.py", ".env")
+        for name in ("server.py", "gemini_client.py", "styles.py", "story_card.py", "tts_helper.py", "usage_stats.py", ".env")
     ]
     mtimes = {p: (p.stat().st_mtime if p.exists() else 0.0) for p in watched_files}
 

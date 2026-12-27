@@ -274,6 +274,46 @@ class GeminiClient:
                 continue
         raise RuntimeError(f"Knowledge card generation failed across models {self.stt_models}: {last_err}")
 
+    def generate_narration(self, subject: str, style_label: str = "Dessin simple", language_id: str = "3") -> list[str]:
+        """Return 2 short, cheerful spoken French sentences describing the drawing being printed."""
+        lang = LANGUAGE_NAMES.get(str(language_id), "fr")
+        if lang == "fr":
+            fallback = [
+                f"C'est parti ! Je prépare ton dessin : {subject}.",
+                "Sors vite tes crayons pour le colorier !",
+            ]
+            prompt = (
+                f"Tu es la voix joyeuse et chaleureuse d'une mini-imprimante magique pour un enfant de 6 ans. "
+                f"Tu es en train d'imprimer un « {style_label} » de : « {subject} ». "
+                "Écris EXACTEMENT 2 phrases courtes, enthousiastes et très simples à lire à voix haute "
+                "(10 à 14 mots max par phrase, français naturel, sans emoji ni guillemets).\n"
+                'Réponds UNIQUEMENT en JSON valide : ["Phrase 1", "Phrase 2"]'
+            )
+        else:
+            fallback = [f"Here comes your drawing: {subject}!", "Grab your crayons and have fun coloring!"]
+            prompt = (
+                f"You are a cheerful kids' thermal printer voice. Printing '{style_label}' of '{subject}'. "
+                'Reply ONLY with a JSON array of 2 very short enthusiastic sentences (max 12 words each): ["...", "..."]'
+            )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
+        try:
+            data = self._post_json(self.stt_models[0], payload, timeout=3.5)
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            raw_txt = "".join(p.get("text", "") for p in parts if p.get("text")).strip()
+            if raw_txt.startswith("```"):
+                raw_txt = raw_txt.strip("`").lstrip("json").strip()
+            parsed = json.loads(raw_txt)
+            if isinstance(parsed, list):
+                cleaned = [str(x).strip() for x in parsed if str(x).strip()][:2]
+                if cleaned:
+                    return cleaned
+        except Exception:
+            pass
+        return fallback
+
     def rewrite_prompt_visually(self, prompt: str) -> str:
         """Convert a blocked prompt (e.g. brand/IP names) into an original concrete visual description."""
         instruction = (

@@ -213,7 +213,8 @@ Measured on real prompts using official Google AI Studio pricing (100% configura
    - **Queued (`code: 1`):**
      `{"result": "ok", "numberOfQueue": 1, "queueTime": 0, "queueId": "<id>", "typeId": 3, "data": [], "audioData": [], "isPrint": 0, "isPlay": 0, "code": 1}`
    - **Completed (`code: 4`, captured Dec 27, 2026):**
-     `{"result": "ok", "numberOfQueue": 0, "queueTime": 0, "queueId": "<id>", "typeId": 3, "data": [{"aiPicUrl": "http://.../image.jpg"}], "audioData": [], "isPrint": 0, "isPlay": 0, "code": 4}`
+     `{"result": "ok", "numberOfQueue": 0, "queueTime": 0, "queueId": "<id>", "typeId": 3, "data": [{"aiPicUrl": "http://.../image.jpg"}], "audioData": [{"audioUrl": "http://..._1.mp3", "textnum": 1}, {"audioUrl": "http://..._2.mp3", "textnum": 2}], "isPrint": 1, "isPlay": 1, "code": 4}`
+   - Audio clips are **24 kHz mono MP3 (`~48–56 kbps`)**; `server.py` synthesizes cheerful native French narration via `edge-tts` (`fr-FR-EloiseNeural`, free, exact 24 kHz mono MP3 match, offline macOS `say` + `ffmpeg` fallback).
 
 ### Bluetooth LE (`51 78` / Cat Printer / PD01)
 - Advertised UUID: `0000af30-0000-1000-8000-00805f9b34fb`
@@ -247,6 +248,7 @@ Measured on real prompts using official Google AI Studio pricing (100% configura
 ├── gemini_client.py               # Zero-dependency Gemini STT + image generation client
 ├── styles.py                      # 10 thermal-optimized art styles + comic panel prompt builder
 ├── story_card.py                  # Crisp 384px BD comic strip, knowledge card & post-it renderer
+├── tts_helper.py                  # Natural French 24kHz mono MP3 narration (edge-tts + say fallback)
 ├── usage_stats.py                 # Persistent today / 7-day / total usage & cost tracker
 ├── ble_printer.py                 # BLE 51 78 full-width (384px) driver with flow control & split 0xA1 feed
 ├── dns_relay.py                   # Selective UDP/53 forwarding relay
